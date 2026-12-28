@@ -552,6 +552,25 @@ drive's sheet offers it always —
 hiding it there would make the answer unreadable and the choice impossible to
 undo. Bringing it back is one button.
 
+## Sharing a drive on a map
+
+Share offers two cards. The route alone, on the dark card, is the shape of the
+drive and says nothing about where it was. On a map puts the same route, in
+its speed colours, on real OpenStreetMap tiles.
+
+A real map also puts the ends of the drive on a real street, and most drives
+start or end at home. So by default the first and last 400 m are left off the
+map card, the way running and cycling apps hide a privacy zone. The switch is
+on the share screen and is remembered.
+
+The card is shown before it is shared: to see what is about to be sent, and
+because a phone only opens the share sheet straight after a tap, and drawing
+the map takes longer than that allows. The tiles are the ones Leaflet already
+uses, so a road you have looked at comes from the cache; the service worker
+fetches a fresh copy when the cached one cannot be read back by a canvas.
+The licence line is drawn on the card. With no connection the map card falls
+back to the route-only one and says so.
+
 ## Fog of war
 
 A toggle on the heat map that takes the map out from under the coverage,

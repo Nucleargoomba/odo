@@ -1,6 +1,6 @@
 /* ODO service worker: app shell cached for offline, map tiles cached as you drive them */
-const SHELL='odo-shell-v44', TILES='odo-tiles-v1';
-const FILES=['./','./index.html','./app.css?v=44','./app.js?v=44','./manifest.webmanifest',
+const SHELL='odo-shell-v45', TILES='odo-tiles-v1';
+const FILES=['./','./index.html','./app.css?v=45','./app.js?v=45','./manifest.webmanifest',
   'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js',
   'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css'];
 
@@ -20,12 +20,16 @@ self.addEventListener('fetch',e=>{
   if(url.hostname.endsWith('tile.openstreetmap.org')){
     e.respondWith(caches.open(TILES).then(async c=>{
       const hit=await c.match(e.request);
-      if(hit)return hit;
+      /* Leaflet's <img> tiles are cached opaque. The share card asks for the
+         same tile with cors so a canvas can read it, and an opaque answer to
+         that is a network error — so it goes to the network, and the cors
+         copy it brings back replaces the opaque one for both. */
+      if(hit&&!(e.request.mode==='cors'&&hit.type==='opaque'))return hit;
       try{
         const res=await fetch(e.request);
         if(res.ok){c.put(e.request,res.clone());trimTiles(c)}
         return res;
-      }catch(err){return hit||Response.error()}
+      }catch(err){return (hit&&e.request.mode!=='cors')?hit:Response.error()}
     }));
     return;
   }

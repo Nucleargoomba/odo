@@ -1,6 +1,6 @@
 /* shown in the Garage, so which code a phone is actually running is checkable
    rather than guessable */
-const BUILD='2026-11-27 · the car buttons answer the tap · assets v44';
+const BUILD='2026-12-28 · share a drive on a real map · assets v45';
 
 /* ============ storage ============ */
 const K_DRV='odo.drives.v1', K_CAR='odo.cars.v1', K_SET='odo.settings.v1';
@@ -2274,7 +2274,8 @@ function askTrip(d){
     wire();
   });
 }
-function resetAsk(){const t=$('carAsk').querySelector('.ca-t');if(t)t.textContent='Which car was that?'}
+function resetAsk(){const t=$('carAsk').querySelector('.ca-t');if(t)t.textContent='Which car was that?';
+  const k=$('caKick');if(k)k.textContent='Drive saved'}
 
 /* Addresses, from where the GPS saw the trip start and end. The first fix is
    taken once the car is already rolling, so it can be a house or two out;
@@ -3304,10 +3305,6 @@ function shareCard(d){
   const grd=x.createRadialGradient(W/2,0,0,W/2,0,W);
   grd.addColorStop(0,'rgba(232,163,61,.16)');grd.addColorStop(1,'transparent');
   x.fillStyle=grd;x.fillRect(0,0,W,H);
-  x.fillStyle='#EFE9D9';x.font='700 46px "Saira Condensed",sans-serif';
-  x.letterSpacing='14px';x.fillText('ODO',80,120);
-  x.fillStyle='#847E6C';x.font='400 26px "IBM Plex Mono",monospace';x.letterSpacing='2px';
-  x.fillText(fmtDate(d.start).toUpperCase(),80,170);
   // route
   const pts=d.pts||[];
   if(pts.length>2){
@@ -3324,6 +3321,39 @@ function shareCard(d){
       x.beginPath();x.moveTo(A[0],A[1]);x.lineTo(B[0],B[1]);x.stroke();
     }
   }
+  shareText(x,d,W);
+  return c;
+}
+/* ---------- sharing a drive ----------
+   Two cards. The route alone, drawn on the dark card, says nothing about
+   where it was. The map card puts the same route on real OpenStreetMap
+   tiles, which is what was asked for — and which also puts the ends of the
+   drive on a real street. Most drives start or end at home, so by default the
+   first and last SHARE_HIDE metres are left off the map, the way the running
+   and cycling apps hide a privacy zone. It can be switched off per share.
+
+   The card is shown before it is shared. That is partly so you see what you
+   are about to send, and partly because a phone only lets a page open the
+   share sheet straight after a tap: drawing the map takes longer than that
+   allows, so the Share button is a fresh tap. */
+const SHARE_HIDE=400;            // metres hidden at each end of a map card
+const MAP_SCALE=2;               // tiles drawn at double size, so labels survive the phone's downscale
+
+function trimEnds(pts,m){
+  if(!pts||pts.length<3)return pts||[];
+  const c=cumDist(pts), tot=c[c.length-1];
+  /* a drive too short to lose 2 × m keeps its middle half */
+  const cut=tot>m*3?m:tot/4;
+  const out=pts.filter((_,i)=>c[i]>=cut&&c[i]<=tot-cut);
+  return out.length>=2?out:pts.slice(Math.floor(pts.length/4),Math.ceil(pts.length*3/4));
+}
+
+/* the header and the numbers, shared by both cards */
+function shareText(x,d,W){
+  x.fillStyle='#EFE9D9';x.font='700 46px "Saira Condensed",sans-serif';
+  x.letterSpacing='14px';x.fillText('ODO',80,120);
+  x.fillStyle='#B9B19A';x.font='400 26px "IBM Plex Mono",monospace';x.letterSpacing='2px';
+  x.fillText(fmtDate(d.start).toUpperCase(),80,170);
   const stats=[[km(d.dist).toFixed(1),'KM'],[hms(d.dur),'TIME'],
     [Math.round(d.top*3.6),'TOP KM/H'],[d.twist!=null?d.twist.toFixed(0)+'°':'–','PER KM']];
   stats.forEach((s,i)=>{
@@ -3337,12 +3367,110 @@ function shareCard(d){
   x.fillText(d.name+(d.twist!=null?' · '+twistLabel(d.twist):''),80,1230);
   if(d.wx){x.fillStyle='#847E6C';x.font='400 24px "IBM Plex Mono",monospace';
     x.fillText(wxLine(d),80,1275)}
-  return c;
 }
-async function shareDrive(id){
-  const d=drives.find(x=>x.id===id);if(!d)return;
+
+/* web mercator, in pixels of the whole world at zoom z */
+function merc(lat,lng,z){
+  const n=256*Math.pow(2,z), s=Math.sin(lat*Math.PI/180);
+  return [(lng+180)/360*n, (.5-Math.log((1+s)/(1-s))/(4*Math.PI))*n];
+}
+function loadTile(z,tx,ty){
+  const n=Math.pow(2,z);
+  if(ty<0||ty>=n)return Promise.resolve(null);
+  tx=((tx%n)+n)%n;
+  /* the same URL Leaflet asks for, so a tile already seen comes from the
+     cache; mode cors, so the canvas is allowed to read it back */
+  const url='https://tile.openstreetmap.org/'+z+'/'+tx+'/'+ty+'.png';
+  const ac=typeof AbortController!=='undefined'?new AbortController():null;
+  const t=setTimeout(()=>ac&&ac.abort(),12000);
+  return fetch(url,{mode:'cors',signal:ac?ac.signal:undefined})
+    .then(r=>r.ok?r.blob():null)
+    .then(b=>b?createImageBitmap(b):null)
+    .catch(()=>null)
+    .finally(()=>clearTimeout(t));
+}
+
+async function mapCard(d,hide){
+  const W=1080,H=1350,c=document.createElement('canvas');
+  c.width=W;c.height=H;const x=c.getContext('2d');
+  x.fillStyle='#0D0C08';x.fillRect(0,0,W,H);
+  const MAP_H=1000;
+  const pts=hide?trimEnds(d.pts,SHARE_HIDE):(d.pts||[]);
+  if(pts.length<2)return {canvas:shareCard(d),tiles:0,failed:0};
+
+  /* the deepest zoom at which the route fits the clear part of the map,
+     between the header and the fade into the numbers */
+  const BOX_W=900,BOX_H=620,CY=560;
+  let z=17;
+  for(;z>3;z--){
+    const p=pts.map(q=>merc(q[0],q[1],z));
+    const xs=p.map(q=>q[0]),ys=p.map(q=>q[1]);
+    if((Math.max(...xs)-Math.min(...xs))*MAP_SCALE<=BOX_W&&
+       (Math.max(...ys)-Math.min(...ys))*MAP_SCALE<=BOX_H)break;
+  }
+  const P=pts.map(q=>merc(q[0],q[1],z));
+  const xs=P.map(q=>q[0]),ys=P.map(q=>q[1]);
+  const mx=(Math.min(...xs)+Math.max(...xs))/2, my=(Math.min(...ys)+Math.max(...ys))/2;
+  const toC=q=>[W/2+(q[0]-mx)*MAP_SCALE, CY+(q[1]-my)*MAP_SCALE];
+
+  /* the tiles that cover the map area */
+  const T=256*MAP_SCALE;
+  const wx0=mx-(W/2)/MAP_SCALE, wy0=my-CY/MAP_SCALE;
+  const tx0=Math.floor(wx0/256), ty0=Math.floor(wy0/256);
+  const tx1=Math.floor((wx0+W/MAP_SCALE)/256), ty1=Math.floor((wy0+MAP_H/MAP_SCALE)/256);
+  const jobs=[];
+  for(let ty=ty0;ty<=ty1;ty++)for(let tx=tx0;tx<=tx1;tx++)
+    jobs.push(loadTile(z,tx,ty).then(img=>({img,tx,ty})));
+  const got=await Promise.all(jobs);
+  let ok=0;
+  x.save();x.beginPath();x.rect(0,0,W,MAP_H);x.clip();
+  /* toned down a little, so the speed colours on top stay the loudest thing */
+  x.filter='saturate(.75) brightness(.92)';
+  got.forEach(g=>{if(!g.img)return;ok++;
+    x.drawImage(g.img,Math.round((g.tx*256-wx0)*MAP_SCALE),Math.round((g.ty*256-wy0)*MAP_SCALE),T,T)});
+  x.filter='none';
+  x.restore();
+  if(!ok)return {canvas:shareCard(d),tiles:0,failed:got.length};
+
+  /* the route: a dark casing under the speed colours, so it reads on any tile */
+  const C=P.map(toC);
+  x.lineCap='round';x.lineJoin='round';
+  x.strokeStyle='rgba(13,12,8,.75)';x.lineWidth=15;
+  x.beginPath();C.forEach((q,i)=>i?x.lineTo(q[0],q[1]):x.moveTo(q[0],q[1]));x.stroke();
+  x.lineWidth=8;
+  for(let i=1;i<C.length;i++){
+    x.strokeStyle=speedColor(pts[i][3]||0);
+    x.beginPath();x.moveTo(C[i-1][0],C[i-1][1]);x.lineTo(C[i][0],C[i][1]);x.stroke();
+  }
+  if(!hide){
+    const dot=(q,col)=>{x.beginPath();x.arc(q[0],q[1],12,0,Math.PI*2);
+      x.fillStyle=col;x.fill();x.lineWidth=4;x.strokeStyle='#0D0C08';x.stroke()};
+    dot(C[0],'#EFE9D9');dot(C[C.length-1],'#D2402A');
+  }
+
+  /* legible header over the map, and a fade from the map into the numbers */
+  let g=x.createLinearGradient(0,0,0,300);
+  g.addColorStop(0,'rgba(13,12,8,.96)');g.addColorStop(.62,'rgba(13,12,8,.88)');
+  g.addColorStop(1,'rgba(13,12,8,0)');
+  x.fillStyle=g;x.fillRect(0,0,W,300);
+  g=x.createLinearGradient(0,860,0,MAP_H);
+  g.addColorStop(0,'rgba(13,12,8,0)');g.addColorStop(1,'#0D0C08');
+  x.fillStyle=g;x.fillRect(0,860,W,MAP_H-860+1);
+
+  /* the tile licence asks for this on anything that shows the map */
+  x.font='400 18px "IBM Plex Mono",monospace';x.letterSpacing='0px';
+  const cr='© OpenStreetMap contributors', cw=x.measureText(cr).width;
+  x.fillStyle='rgba(13,12,8,.72)';
+  x.beginPath();x.roundRect?x.roundRect(W-40-cw-14,856,cw+28,32,8):x.rect(W-40-cw-14,856,cw+28,32);x.fill();
+  x.fillStyle='rgba(239,233,217,.9)';x.fillText(cr,W-40-cw,878);
+
+  shareText(x,d,W);
+  return {canvas:c,tiles:ok,failed:got.length-ok};
+}
+
+async function routeCard(d){
   const c=shareCard(d);
-  const ph=d.hasPhoto?await getPhoto(id):null;
+  const ph=d.hasPhoto?await getPhoto(d.id):null;
   if(ph){
     await new Promise(res=>{
       const im=new Image();
@@ -3360,17 +3488,69 @@ async function shareDrive(id){
       im.onerror=res;im.src=ph;
     });
   }
-  c.toBlob(async b=>{
-    const file=new File([b],'odo-drive.png',{type:'image/png'});
-    if(navigator.canShare&&navigator.canShare({files:[file]})){
-      try{await navigator.share({files:[file],title:d.name})}catch(e){}
-    }else{
-      const u=URL.createObjectURL(b);const a=document.createElement('a');
-      a.href=u;a.download='odo-drive.png';a.click();
-      setTimeout(()=>URL.revokeObjectURL(u),1000);
-      toast('Card saved to downloads.');
-    }
-  },'image/png');
+  return c;
+}
+
+function shareBox(kick,title,sub,html){
+  const box=$('carAsk');
+  $('caKick').textContent=kick;
+  box.querySelector('.ca-t').textContent=title;
+  $('caSub').textContent=sub;
+  $('caList').innerHTML=html;
+  box.classList.add('on');
+  return box;
+}
+function closeShareBox(){
+  const box=$('carAsk');box.classList.remove('on');
+  const img=box.querySelector('.sh-prev img');
+  if(img&&img.dataset.u)URL.revokeObjectURL(img.dataset.u);
+  $('caList').innerHTML='';resetAsk();
+}
+
+function shareDrive(id){
+  const d=drives.find(x=>x.id===id);if(!d)return;
+  const hide=settings.shareHide!==false;
+  shareBox('Share','Share this drive',km(d.dist).toFixed(1)+' km · '+fmtDate(d.start),
+    '<button class="cp" data-share="map">On a map<s>the route on real streets</s></button>'+
+    '<label class="fm-chk sh-hide"><input type="checkbox" id="shHide"'+(hide?' checked':'')+
+      '> Hide where it starts and ends</label>'+
+    '<button class="cp" data-share="route">Route only<s>'+
+      (d.hasPhoto?'the shape of it, with your photo':'the shape of it, no map')+'</s></button>'+
+    '<button class="ghost" id="shCancel">Cancel</button>');
+  $('shCancel').onclick=closeShareBox;
+  $('shHide').onchange=e=>{settings.shareHide=e.target.checked;saveV2(K_SET,settings)};
+  $('caList').querySelectorAll('[data-share]').forEach(b=>b.onclick=async()=>{
+    const onMap=b.dataset.share==='map';
+    const hideEnds=onMap&&$('shHide').checked;
+    shareBox('Share',onMap?'Drawing the map…':'Drawing the card…','','');
+    let canvas, note='';
+    if(onMap){
+      const r=await mapCard(d,hideEnds);
+      canvas=r.canvas;
+      if(!r.tiles)note='No map could be loaded — this is the route-only card.';
+      else if(r.failed)note=r.failed+' map tile'+(r.failed>1?'s':'')+' did not load.';
+    }else canvas=await routeCard(d);
+    canvas.toBlob(blob=>{
+      if(!$('carAsk').classList.contains('on'))return;     // closed while drawing
+      const file=new File([blob],'odo-drive.png',{type:'image/png'});
+      const canShare=!!(navigator.canShare&&navigator.canShare({files:[file]}));
+      const u=URL.createObjectURL(blob);
+      shareBox('Share',d.name,note||(onMap&&hideEnds?'The first and last '+SHARE_HIDE+' m are left off.':''),
+        '<div class="sh-prev"><img alt="" src="'+u+'" data-u="'+u+'"></div>'+
+        '<button class="ghost key" id="shGo">'+(canShare?'Share':'Save image')+'</button>'+
+        '<button class="ghost" id="shBack">Close</button>');
+      $('shBack').onclick=closeShareBox;
+      $('shGo').onclick=async()=>{
+        if(canShare){
+          try{await navigator.share({files:[file],title:d.name});closeShareBox()}
+          catch(e){if(e&&e.name!=='AbortError')toast('Could not open the share sheet.')}
+        }else{
+          const a=document.createElement('a');a.href=u;a.download='odo-drive.png';a.click();
+          toast('Card saved to downloads.');closeShareBox();
+        }
+      };
+    },'image/png');
+  });
 }
 
 /* ---------- the friction circle ---------- */

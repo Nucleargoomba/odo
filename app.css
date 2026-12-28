@@ -755,6 +755,12 @@ svg.ch .dot.wet{fill:var(--cold);opacity:.95}
   text-transform:uppercase;color:var(--slate);margin-top:6px}
 .ca-list{display:flex;flex-direction:column;gap:8px;margin-top:20px}
 .ca-list .cp{width:100%;padding:14px 14px;font-size:16px}
+.sh-hide{margin:-2px 2px 6px;font-size:12.5px;color:var(--chalk);
+  display:flex;align-items:center;gap:9px;text-align:left}
+.sh-hide input{width:18px;height:18px;accent-color:var(--amber);flex:none}
+.sh-prev{border-radius:10px;overflow:hidden;border:1px solid var(--line)}
+.sh-prev img{display:block;width:100%;height:auto;max-height:56vh;object-fit:contain;
+  background:#0D0C08}
 
 /* ---------- fog of war ---------- */
 #btnFog.on{border-color:var(--amber);color:var(--amber)}
