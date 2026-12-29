@@ -1,6 +1,6 @@
 /* shown in the Garage, so which code a phone is actually running is checkable
    rather than guessable */
-const BUILD='2026-12-29 · electric cars: charges, kWh and home charging · assets v47';
+const BUILD='2026-12-29 · missed trips can be added to the trip log by hand · assets v48';
 
 /* ============ storage ============ */
 const K_DRV='odo.drives.v1', K_CAR='odo.cars.v1', K_SET='odo.settings.v1';
@@ -296,7 +296,12 @@ function costOf(d){
   const price=(st&&st.last&&st.last.pricePerL)||c.price;
   return price? l*price : null}
 function carKm(c){
-  return (c.odoStart||0)+km(drives.filter(d=>d.carId===c.id).reduce((a,d)=>a+d.dist,0));
+  return (c.odoStart||0)+km(drives.filter(d=>d.carId===c.id).reduce((a,d)=>a+d.dist,0))+
+    handKm(c,-Infinity,Infinity);
+}
+/* km of the trips typed in by hand that started after a and up to b */
+function handKm(c,a,b){
+  return (c.trips||[]).reduce((s,t)=>s+(t.start>a&&t.start<=b?(t.km||0):0),0);
 }
 
 /* ============ places & recurring routes ============ */
@@ -1482,6 +1487,7 @@ function renderCars(){
       tripCardHtml(c)+
       '<div class="row" style="margin-top:10px">'+
         (settings.activeCar===c.id?'':'<button class="ghost" data-use="'+c.id+'">Use this car</button>')+
+        (c.log?'<button class="ghost" data-addtrip="'+c.id+'">Add a missed trip</button>':'')+
         (c.log?'<button class="ghost" data-triplog="'+c.id+'">Trip log CSV</button>':'')+
         '<button class="ghost" data-svc="'+c.id+'">Add interval</button>'+
         '<button class="ghost" data-edit="'+c.id+'">Edit</button>'+
@@ -1537,6 +1543,15 @@ function renderCars(){
   });
   box.querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>editCar(b.dataset.edit));
   box.querySelectorAll('[data-triplog]').forEach(b=>b.onclick=()=>exportTripLog(b.dataset.triplog));
+  box.querySelectorAll('[data-addtrip]').forEach(b=>b.onclick=()=>handTripForm(b.dataset.addtrip));
+  box.querySelectorAll('[data-edtrip]').forEach(b=>b.onclick=()=>{
+    const [cid,tid]=b.dataset.edtrip.split('|');handTripForm(cid,tid)});
+  box.querySelectorAll('[data-deltrip]').forEach(b=>b.onclick=async()=>{
+    const [cid,tid]=b.dataset.deltrip.split('|');
+    const c=cars.find(x=>x.id===cid);if(!c)return;
+    if(!confirm('Remove this trip from the log?'))return;
+    c.trips=(c.trips||[]).filter(x=>x.id!==tid);
+    await saveV2(K_CAR,cars);render();toast('Trip removed.')});
   box.querySelectorAll('[data-done]').forEach(b=>b.onclick=async()=>{
     const [cid,sid]=b.dataset.done.split('|');
     const c=cars.find(x=>x.id===cid), s=c.services.find(x=>x.id===sid);
@@ -2203,8 +2218,18 @@ function inLog(c,d){return d.start>=(c.logFrom||0)}
 function tripCar(d){const c=carOf(d);return c&&c.log&&inLog(c,d)?c:null}
 
 /* every drive of a car in order, with its readings worked out */
+/* Trips typed in by hand, for when the phone was flat or the app was not
+   running. They live on the car, not among the drives: there is no GPS
+   track, so they earn no xp and touch no map or record. They only fill the
+   hole in the log, and the km they add to the car's odometer. */
+function handTrips(c){
+  return (c.trips||[]).map(t=>({manual:true,t,id:t.id,carId:c.id,start:t.start,
+    dur:t.end>t.start?(t.end-t.start)/1000:0,dist:(t.km||0)*1000,
+    odoA:t.odoA,odoB:t.odoB,from:t.from,to:t.to,kind:t.kind||null,route:t.route}));
+}
 function tripLog(c){
-  const ds=drives.filter(d=>d.carId===c.id&&inLog(c,d)).sort((a,b)=>a.start-b.start);
+  const ds=drives.filter(d=>d.carId===c.id&&inLog(c,d)).concat(handTrips(c).filter(d=>inLog(c,d)))
+    .sort((a,b)=>a.start-b.start);
   /* The first trip starts where the car stood when the log began: the
      odometer typed when the car was added, plus anything it drove before the
      log was switched on. For a car added with the log on that is the number
@@ -2228,7 +2253,7 @@ function tripLog(c){
     const est=aEst||bEst;
     /* the check the reading is for: does the dash agree with the GPS? The
        two differ by a few percent as a rule, so only a real difference counts */
-    const off=!est&&Math.abs(dist-gps)>Math.max(3,gps*.25)?dist-gps:0;
+    const off=!est&&!d.manual&&Math.abs(dist-gps)>Math.max(3,gps*.25)?dist-gps:0;
     prev=b;prevEst=bEst;
     return {d,a,b,dist,gps,est,aEst,bEst,gap:Math.abs(gap)>=1?gap:0,off,kind:d.kind||null};
   });
@@ -2369,6 +2394,7 @@ function tripSheetHtml(d){
       '<div><span>To</span><b>'+(d.to?esc(d.to):'–')+'</b></div>'+
       (d.route?'<div><span>Route</span><b>'+esc(d.route)+'</b></div>':'')+
     '</div>'+chk+
+    (missedTrip(d,r)?'<div class="row"><button class="ghost key" id="tlMiss">Add the missed trip</button></div>':'')+
     '<div class="row"><button class="ghost" id="tlEdit">Edit trip details</button>'+
     ((!d.from||!d.to)?'<button class="ghost" id="tlLook">Look up addresses</button>':'')+
     '</div>';
@@ -2381,6 +2407,7 @@ function wireTripSheet(d,id){
     afterPaint(()=>{saveV2(K_DRV,drives);renderShCar(id)});
   });
   const ed=$('tlEdit');if(ed)ed.onclick=()=>editTrip(d);
+  const ms=$('tlMiss');if(ms)ms.onclick=()=>handTripForm(d.carId,null,missedTrip(d,tripRow(d)));
   const lk=$('tlLook');if(lk)lk.onclick=async()=>{
     lk.disabled=true;lk.textContent='Looking up…';
     const r=await fetchTripAddrs([d]);
@@ -2436,7 +2463,119 @@ function tripCardHtml(c){
     (y.checks?'<br><b class="tl-over">'+y.checks+' reading'+(y.checks>1?'s':'')+
       ' to check</b> — open the drive':'')+
     (!c.plate||!c.make?'<br>Add the make and plate under Edit — the log needs them.':'')+
-    '</div></div>';
+    '</div>'+handListHtml(c)+'</div>';
+}
+function handListHtml(c){
+  const hs=(c.trips||[]).slice().sort((a,b)=>b.start-a.start);
+  if(!hs.length)return '';
+  const short=x=>x?esc(String(x).split(',')[0]):'?';
+  return '<div class="cp-t tl-h">Added by hand</div>'+hs.slice(0,6).map(t=>
+    '<div class="tl-hand"><span>'+new Date(t.start).toLocaleDateString(undefined,
+      {day:'numeric',month:'short'})+' · '+short(t.from)+' → '+short(t.to)+' · '+
+      Math.round(t.km||0)+' km'+(t.kind?' · '+kindLabel(t.kind):'')+'</span>'+
+    '<button class="mini" data-edtrip="'+c.id+'|'+t.id+'">Edit</button>'+
+    '<button class="mini" data-deltrip="'+c.id+'|'+t.id+'">Remove</button></div>').join('')+
+    (hs.length>6?'<div class="c-meta">and '+(hs.length-6)+' more — all of them are in the CSV</div>':'');
+}
+
+/* When a trip's start does not join up with the one before, the hole has a
+   size and a place, so the form can be filled in for you: the readings at
+   each end of the hole, and the day. Only the times and addresses are left. */
+function missedTrip(d,r){
+  if(!r||!tripCar(d))return null;
+  let a=null,b=null;
+  if(r.gap>0){b=d.odoA;a=d.odoA-r.gap}
+  else if(r.off>0&&d.odoA==null&&r.a!=null){a=Math.round(r.a);b=Math.round(r.a+r.off)}
+  if(a==null)return null;
+  const rows=tripLog(carOf(d)), i=rows.findIndex(x=>x.d===d), before=i>0?rows[i-1].d:null;
+  const t=x=>new Date(x).toLocaleString(undefined,{weekday:'short',day:'numeric',month:'short',
+    hour:'2-digit',minute:'2-digit'});
+  return {date:ymd(d.start),odoA:a,odoB:b,from:before&&before.to||'',to:d.from||'',
+    after:before?before.start:null,before:d.start,
+    note:'About '+Math.round(b-a)+' km are missing between '+
+      (before?'the trip of '+t(before.start):'the start of the log')+' and this one at '+
+      t(d.start)+'. The readings are filled in; add when it was and where to.'};
+}
+function ymd(ts){const x=new Date(ts);return x.getFullYear()+'-'+
+  String(x.getMonth()+1).padStart(2,'0')+'-'+String(x.getDate()).padStart(2,'0')}
+function hhmm(ts){const x=new Date(ts);return String(x.getHours()).padStart(2,'0')+':'+
+  String(x.getMinutes()).padStart(2,'0')}
+
+/* the form for a trip typed in by hand, new or to edit */
+function handTripForm(cid,tid,pre){
+  const c=cars.find(x=>x.id===cid);if(!c)return;
+  const t=tid?(c.trips||[]).find(x=>x.id===tid):null;
+  const p=pre||{};
+  const v=(k,def)=>t?(t[k]!=null?t[k]:''):(p[k]!=null?p[k]:(def!=null?def:''));
+  openForm({
+    id:'hand.'+cid+'.'+(tid||'new'), title:t?'Edit the trip':'Add a missed trip',
+    save:t?'Save trip':'Add trip',
+    note:p.note||(t?null:'For a trip the app did not record. The odometer is what counts: '+
+      'a start left blank follows on from the trip before. Give the end reading, or the km if you '+
+      'do not have it.'),
+    fields:[
+      {k:'date',label:'Date',type:'date',value:t?ymd(t.start):(p.date||ymd(Date.now()))},
+      {k:'time',label:'Left at',type:'time',value:t?hhmm(t.start):'',
+       hint:'puts it in the right place in the log'},
+      {k:'a',label:'Odometer at the start',type:'number',value:v('odoA'),
+       placeholder:'follows on'},
+      {k:'b',label:'Odometer at the end',type:'number',value:v('odoB')},
+      {k:'kmv',label:'Km',type:'number',value:t&&t.odoB==null?(t.km||''):'',
+       hint:'only without an end reading'},
+      {k:'end',label:'Arrived at',type:'time',value:t&&t.end?hhmm(t.end):'',hint:'optional'},
+      {k:'from',label:'From',type:'text',value:v('from'),wide:true},
+      {k:'to',label:'To',type:'text',value:v('to'),wide:true},
+      {k:'kind',label:'Kind of trip',type:'pick',value:t?t.kind||'':'',
+       options:KINDS.map(k=>[k[0],k[1]])},
+      {k:'route',label:'Route, if not the usual one',type:'text',value:v('route'),wide:true}
+    ],
+    onSave:async f=>{
+      if(!f.date||!f.time)return 'When did it start? That decides where it goes in the log.';
+      const start=new Date(f.date+'T'+f.time).getTime();
+      if(!(start>0))return 'That date or time does not look right.';
+      if(start>Date.now())return 'That is still to come.';
+      if(c.logFrom&&start<c.logFrom)return 'The trip log for '+c.name+' starts on '+
+        new Date(c.logFrom).toLocaleDateString()+'.';
+      /* opened from a hole in the log: the trip has to be in that hole, or the
+         readings would not join up and the hole would only move */
+      if(p.before&&!(start<p.before&&(!p.after||start>p.after)))
+        return 'The missing km are between '+(p.after?new Date(p.after).toLocaleString(undefined,
+          {day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})+' and ':'the start of the log and ')+
+          new Date(p.before).toLocaleString(undefined,{day:'numeric',month:'short',hour:'2-digit',
+          minute:'2-digit'})+'. Pick a time in there.';
+      let end=f.end?new Date(f.date+'T'+f.end).getTime():null;
+      if(end!=null&&end<=start)end+=864e5;          // past midnight
+      const num=x=>{const s=String(x==null?'':x).trim();if(s==='')return null;
+        const n=Number(s);return n>0?n:NaN};
+      const a=num(f.a),b=num(f.b),k=num(f.kmv);
+      if([a,b,k].some(Number.isNaN))return 'A reading or a distance is a positive number of km.';
+      if(b==null&&k==null)return 'Give the reading at the end, or how many km it was.';
+      if(a!=null&&b!=null&&b<a)return 'The end reading is lower than the start.';
+      const rec={id:t?t.id:'h'+Date.now()+Math.random().toString(36).slice(2,6),start,end,
+        odoA:a!=null?Math.round(a):null,odoB:b!=null?Math.round(b):null,
+        km:a!=null&&b!=null?Math.round(b)-Math.round(a):b==null?k:null,
+        from:String(f.from||'').trim().slice(0,120)||null,
+        to:String(f.to||'').trim().slice(0,120)||null,
+        route:String(f.route||'').trim().slice(0,200)||null,
+        kind:f.kind||null};
+      const keep=(c.trips||[]).slice();
+      c.trips=keep.filter(x=>x!==t).concat(rec);
+      /* with only the end reading the km follow from the trip before */
+      if(rec.km==null){
+        const row=tripLog(c).find(r=>r.d.t===rec);
+        if(!row||row.aEst&&row.a==null||!(row.dist>0)){c.trips=keep;
+          return 'There is no reading before it to count from. Add the start reading or the km.'}
+        rec.km=Math.round(row.dist*10)/10;
+      }
+      await saveV2(K_CAR,cars);
+      render();
+      const row=tripLog(c).find(r=>r.d.t===rec);
+      toast((t?'Trip saved':'Trip added')+' · '+Math.round(rec.km)+' km'+
+        (row&&(row.gap)?' · it still does not join up with the trip before — check the readings.':
+         rec.kind?'':' · not marked yet, so it counts as private.'));
+      if(curDrive)renderShCar(curDrive);
+      return null;
+    }});
 }
 
 /* The export is in Dutch: it is for the Belastingdienst, not for the app.
@@ -2466,11 +2605,12 @@ async function exportTripLog(cid){
   lines.push(['Datum','Vertrek','Aankomst','Beginstand','Eindstand','Km','Vertrekadres',
     'Aankomstadres','Soort rit','Route / omrijden','Bron','GPS km','Controle'].join(';'));
   rows.forEach(r=>{
-    const d=r.d, end=d.start+(spanOf(d)||d.dur)*1000;
-    lines.push([dd(d.start),hm(d.start),hm(end),nr(r.a),nr(r.b),
+    const d=r.d, end=d.manual?d.t.end:d.start+(spanOf(d)||d.dur)*1000;
+    lines.push([dd(d.start),hm(d.start),end?hm(end):'',nr(r.a),nr(r.b),
       r.est?dec(r.dist):nr(r.dist),d.from||'',d.to||'',kindLabel(r.kind,true)||'niet ingedeeld',
-      d.route||'',!r.est?'kilometerteller':r.aEst&&r.bEst?'GPS'
-        :r.aEst?'teller, begin geschat':'teller, eind geschat',dec(r.gps),
+      d.route||'',d.manual?(r.bEst?'handmatig, km opgegeven':'handmatig, kilometerteller')
+        :!r.est?'kilometerteller':r.aEst&&r.bEst?'GPS'
+        :r.aEst?'teller, begin geschat':'teller, eind geschat',d.manual?'':dec(r.gps),
       r.gap?(r.gap>0?nr(r.gap)+' km tussen vorige rit en deze':'stand lager dan vorige rit')
         :r.off?'teller en GPS wijken '+nr(Math.abs(r.off))+' km af':''].map(q).join(';'));
   });
@@ -6042,7 +6182,7 @@ function tanks(car){
     else if(f.odo!=null&&prev.odo!=null&&f.odo>prev.odo){dist=f.odo-prev.odo;method='odo'}
     else{
       dist=km(drives.filter(d=>d.carId===car.id&&d.start>prev.ts&&d.start<=f.ts)
-        .reduce((a,d)=>a+d.dist,0));
+        .reduce((a,d)=>a+d.dist,0))+handKm(car,prev.ts,f.ts);
     }
     /* what a stretch cost is what was paid for everything that went in
        during it, partial fills included, and is only known if every one of
@@ -6091,7 +6231,7 @@ function kmSinceFill(car){
   const last=fills[fills.length-1];
   if(!last)return null;
   const d=km(drives.filter(x=>x.carId===car.id&&x.start>last.ts)
-    .reduce((a,x)=>a+x.dist,0));
+    .reduce((a,x)=>a+x.dist,0))+handKm(car,last.ts,Infinity);
   return d>0.5?d:null;
 }
 /* ---------- a form you can walk away from ----------
@@ -6122,7 +6262,7 @@ function formValues(){
   ((formSpec&&formSpec.fields)||[]).forEach(f=>{
     const el=$('fm_'+f.k);
     if(!el)return;
-    out[f.k]=f.type==='check'?!!el.checked:el.value;
+    out[f.k]=f.type==='check'?!!el.checked:f.type==='pick'?(el.dataset.v||''):el.value;
   });
   return out;
 }
@@ -6139,8 +6279,14 @@ function openForm(spec){
         return '<label class="fm-chk'+(f.wide?' fm-wide':'')+'">'+
           '<input type="checkbox" id="fm_'+f.k+'"'+(v?' checked':'')+'> '+
           esc(f.label)+'</label>';
+      if(f.type==='pick')
+        return '<div class="fm-wide fm-pick"><span>'+esc(f.label)+'</span>'+
+          '<div class="cp-row" id="fm_'+f.k+'" data-v="'+esc(v||'')+'">'+f.options.map(o=>
+          '<button type="button" class="cp'+(v===o[0]?' on':'')+'" data-pv="'+o[0]+'">'+
+          esc(o[1])+'</button>').join('')+'</div></div>';
       return '<label'+(f.wide?' class="fm-wide"':'')+'>'+esc(f.label)+
-        '<input id="fm_'+f.k+'" type="'+(f.type==='number'?'number':'text')+'"'+
+        '<input id="fm_'+f.k+'" type="'+(f.type==='number'?'number':
+          f.type==='date'||f.type==='time'?f.type:'text')+'"'+
         (f.type==='number'?' inputmode="decimal" step="any"':'')+
         ' value="'+esc(v==null?'':String(v))+'"'+
         (f.placeholder?' placeholder="'+esc(f.placeholder)+'"':'')+'>'+
@@ -6149,6 +6295,13 @@ function openForm(spec){
   $('fmSave').textContent=spec.save||'Save';
   $('formSheet').classList.add('on');
   $('fmBody').oninput=()=>writeDraft(spec.id,formValues());
+  /* a choice of buttons: tapping the one that is on turns it off again */
+  $('fmBody').querySelectorAll('.fm-pick .cp-row').forEach(row=>
+    row.querySelectorAll('[data-pv]').forEach(b=>b.onclick=()=>{
+      row.dataset.v=row.dataset.v===b.dataset.pv?'':b.dataset.pv;
+      row.querySelectorAll('[data-pv]').forEach(x=>x.classList.toggle('on',x.dataset.pv===row.dataset.v));
+      writeDraft(spec.id,formValues());
+    }));
   const first=$('fm_'+spec.fields[0].k);
   if(first&&first.type!=='checkbox')setTimeout(()=>{try{first.focus()}catch(e){}},60);
   if(resumed)toast('Picking up where you left off.');

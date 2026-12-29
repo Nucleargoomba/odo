@@ -517,6 +517,16 @@ does not start where the last one ended, the drive says so instead of
 smoothing it over. A gap in a trip log is exactly what would be counted as
 private, so it is better seen on the day than found by an inspector.
 
+A trip the app did not record, because the phone was flat or Odo was not
+running, can be typed in from the car's card in the Garage: Add a missed trip.
+It asks for the day, when you left, the end reading or the km, and where from
+and to. A start left blank follows on from the trip before. When a drive's
+start does not join up with the last one, its sheet offers to add the missing
+trip with the readings at both ends of the hole already filled in. A trip
+added by hand sits in the log and adds its km to the car's odometer and to the
+fuel figures, but it has no GPS track, so it earns no xp and draws nothing on
+the map. The export marks it as handmatig.
+
 Commute, business or private is one tap, and for a trip between the same two
 places as an earlier one, either way round, the earlier answer is offered.
 Anywhere new is not guessed: a wrong default there would file a private trip
