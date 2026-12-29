@@ -491,6 +491,11 @@ price. It used to divide all the money ever spent by the measured kilometres,
 which also counted the baseline fill and a top-up not yet measured; on a car
 with three charges that read four times too high.
 
+Everything the electric cars use also goes into Scale, next to the petrol
+comparisons: how much of a year of a Dutch home's electricity (about 2,500
+kWh) it was, how many phone charges and kettles, and how it compares with
+the petrol a car of the same size would have burned for the same distance.
+
 ## A trip log for the Belastingdienst
 
 A company car on which no bijtelling is paid has to prove that no more than
@@ -511,6 +516,15 @@ hundreds of kilometres, most of the 500. So after a drive the popup asks one
 number: the reading on the dash now, when you are standing next to it. The
 start of a trip is the end of the one before. Leave it blank and the trip
 falls back to the GPS distance, and the export says so per row.
+
+Every reading on the dash is the truth, wherever it was typed: the odometer
+when the car was added, the one after a drive, a start or end in a trip's
+details, or Odometer now under Edit. The GPS only fills in between readings.
+Trips between two readings are stretched or shrunk by their share of the GPS
+distance until they meet the reading exactly, so a year of GPS that runs a few
+percent short does not quietly lose kilometres. The car's odometer in the
+Garage, its service intervals and its kWh/100 km or L/100 km all count from
+the readings too.
 
 When the dash and the GPS disagree by more than a few percent, or one trip
 does not start where the last one ended, the drive says so instead of

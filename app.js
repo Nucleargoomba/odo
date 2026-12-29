@@ -1,6 +1,6 @@
 /* shown in the Garage, so which code a phone is actually running is checkable
    rather than guessable */
-const BUILD='2026-12-29 · missed trips can be added to the trip log by hand · assets v48';
+const BUILD='2026-12-29 · the odometer is the truth; kWh in perspective · assets v49';
 
 /* ============ storage ============ */
 const K_DRV='odo.drives.v1', K_CAR='odo.cars.v1', K_SET='odo.settings.v1';
@@ -295,9 +295,26 @@ function costOf(d){
   const st=fuelStats(c);
   const price=(st&&st.last&&st.last.pricePerL)||c.price;
   return price? l*price : null}
+/* the odometer as it stands: the last true reading plus the GPS since */
 function carKm(c){
+  const anc=c.odoNow&&c.odoNow.km>0?c.odoNow:null;
+  if(c.logFrom){
+    const rows=tripLog(c), last=rows[rows.length-1];
+    if(anc&&(!last||anc.ts>last.d.start))return anc.km;
+    if(last&&last.b!=null)return last.b;
+  }
   return (c.odoStart||0)+km(drives.filter(d=>d.carId===c.id).reduce((a,d)=>a+d.dist,0))+
     handKm(c,-Infinity,Infinity);
+}
+/* km a car went between two moments: for a car with a trip log that is the
+   log's distance, which is the dash's wherever there are readings */
+function carDist(c,a,b,rows){
+  const inR=t=>t>a&&t<=b;
+  let s=km(drives.filter(d=>d.carId===c.id&&inR(d.start)&&!(c.logFrom&&inLog(c,d)))
+    .reduce((x,d)=>x+d.dist,0));
+  if(c.logFrom)(rows||tripLog(c)).forEach(r=>{if(inR(r.d.start))s+=r.dist});
+  else s+=handKm(c,a,b);
+  return s;
 }
 /* km of the trips typed in by hand that started after a and up to b */
 function handKm(c,a,b){
@@ -500,7 +517,12 @@ function prow(x,label,note){
     '<div class="pr-t"><b>'+pct(x)+'</b>'+label+'</div><div class="pr-n">'+note+'</div></div>'+
     '<div class="pr-bar"><i style="width:'+Math.min(100,x*100).toFixed(1)+'%"></i></div></div>';
 }
-function renderPersp(totKm,hours,climb,topKmh,litres,cost){
+/* for the kWh comparisons: a Dutch home uses about 2,500 kWh of electricity
+   a year; a phone charge is about 20 Wh from the wall; a full kettle about
+   0.15 kWh; a litre of petrol holds about 8.9 kWh, and a petrol car of the
+   same size burns about 6.5 L/100 km */
+const NL_HOME_KWH=2500, PHONE_KWH=.02, KETTLE_KWH=.15, PETROL_KWH=8.9, PETROL_L100=6.5;
+function renderPersp(totKm,hours,climb,topKmh,litres,cost,kwh,evKm){
   $('scaleKm').textContent=Math.round(totKm).toLocaleString();
   $('persp').innerHTML=REFS.map(r=>{
     const x=totKm/r.km;
@@ -524,6 +546,21 @@ function renderPersp(totKm,hours,climb,topKmh,litres,cost){
       (litres*2.31).toFixed(0)+' kg CO₂'));
   }
   if(cost>0)m.push(prow(cost/400,' of a decent set of tyres, in fuel money','€'+cost.toFixed(0)+' spent'));
+  if(kwh>0){
+    const n=x=>Math.round(x).toLocaleString();
+    m.push(prow(kwh/NL_HOME_KWH,' of a year of electricity for a Dutch home',
+      (kwh/NL_HOME_KWH*365<1.5?(kwh/NL_HOME_KWH*24*365).toFixed(0)+' hours of it'
+        :n(kwh/NL_HOME_KWH*365)+' days of it')));
+    m.push(prow(kwh/(PHONE_KWH*365*100),' of charging your phone every night for 100 years',
+      n(kwh/PHONE_KWH)+' phone charges'));
+    m.push(prow(kwh/(KETTLE_KWH*3*365),' of three kettles of tea a day for a year',
+      n(kwh/KETTLE_KWH)+' kettles'));
+    if(evKm>0){
+      const pl=evKm*PETROL_L100/100;
+      m.push(prow(kwh/(pl*PETROL_KWH),' of the energy a petrol car would burn for those km',
+        n(pl)+' L of petrol not burned'));
+    }
+  }
   $('perspMisc').innerHTML=m.join('');
 }
 
@@ -1124,7 +1161,8 @@ function render(){
   renderRoutes();
   renderCoverage(totM);
   renderCars();
-  renderPersp(km(totM),totSec/3600,climb,topKmh,litres,cost);
+  renderPersp(km(totM),totSec/3600,climb,topKmh,litres,cost,en.k,
+    km(drives.filter(d=>isEv(carOf(d))&&fuelOf(d)!=null).reduce((a,d)=>a+d.dist,0)));
   renderExtras();
   renderStats();
   renderAccel();
@@ -2230,33 +2268,69 @@ function handTrips(c){
 function tripLog(c){
   const ds=drives.filter(d=>d.carId===c.id&&inLog(c,d)).concat(handTrips(c).filter(d=>inLog(c,d)))
     .sort((a,b)=>a.start-b.start);
-  /* The first trip starts where the car stood when the log began: the
-     odometer typed when the car was added, plus anything it drove before the
-     log was switched on. For a car added with the log on that is the number
-     read off the dash, so it counts as a reading and not a guess. */
-  let prev=null,prevEst=true;
+  /* A reading on the dash is the truth and the GPS only fills in between
+     readings. So the log is a run of true readings — the odometer typed when
+     the car was added, each one typed after a drive, the start or end typed
+     on a trip, the odometer typed under Edit — and the trips between two of
+     them are stretched or shrunk by their GPS share until they meet the
+     reading exactly. GPS loses a few percent and a few hundred metres per
+     trip; a difference larger than that is not GPS error but a trip not
+     recorded or a typo, and it is shown rather than spread. */
+  let cur=null,curReal=false;
   if(c.odoStart>0){
     const before=drives.filter(d=>d.carId===c.id&&!inLog(c,d));
-    prev=c.odoStart+km(before.reduce((a,d)=>a+d.dist,0));
-    prevEst=before.length>0;
+    cur=c.odoStart+km(before.reduce((a,d)=>a+d.dist,0));
+    curReal=!before.length;
   }
-  return ds.map(d=>{
+  let anc=c.odoNow&&c.odoNow.km>0?c.odoNow:null;
+  const rows=[];let run=[];
+  const settle=R=>{
+    const sum=run.reduce((a,r)=>a+r.gps,0);
+    if(cur==null){                     // nothing before it: count back from R
+      let v=R;
+      for(let j=run.length-1;j>=0;j--){const r=run[j];r.b=v;v-=r.gps;r.a=v}
+      run=[];cur=R;curReal=true;return 0;
+    }
+    /* the starting figure guessed from drives before the log began: a
+       reading simply replaces it, as nothing before the log is in question */
+    if(!run.length&&!curReal){cur=R;curReal=true;return 0}
+    const diff=R-cur;
+    const tol=run.length?Math.max(3,run.length*.5+sum*.08):1;
+    if(run.length&&Math.abs(diff)<tol){
+      let v=cur-sum;
+      run.forEach(r=>{const share=sum>0?r.gps/sum:1/run.length;
+        r.a=v;v+=r.gps+diff*share;r.b=v;r.fit=true});
+      run[run.length-1].b=R;
+      run=[];cur=R;curReal=true;return 0;
+    }
+    run=[];cur=R;curReal=true;
+    return Math.abs(diff)>=1?diff:0;
+  };
+  ds.forEach(d=>{
     const gps=km(d.dist);
-    let a=null,aEst=true,b=null,bEst=true;
-    if(d.odoA!=null){a=d.odoA;aEst=false}
-    else if(prev!=null){a=prev;aEst=prevEst}
-    if(d.odoB!=null){b=d.odoB;bEst=false}
-    else if(a!=null)b=a+gps;
-    if(a==null&&b!=null)a=b-gps;
-    const gap=(d.odoA!=null&&prev!=null)?d.odoA-prev:0;
-    const dist=(a!=null&&b!=null)?b-a:gps;
-    const est=aEst||bEst;
-    /* the check the reading is for: does the dash agree with the GPS? The
-       two differ by a few percent as a rule, so only a real difference counts */
-    const off=!est&&!d.manual&&Math.abs(dist-gps)>Math.max(3,gps*.25)?dist-gps:0;
-    prev=b;prevEst=bEst;
-    return {d,a,b,dist,gps,est,aEst,bEst,gap:Math.abs(gap)>=1?gap:0,off,kind:d.kind||null};
+    const r={d,gps,a:null,b:null,aEst:true,bEst:true,gap:0,off:0,fit:false,kind:d.kind||null};
+    if(anc&&anc.ts<d.start){r.gap=settle(anc.km);anc=null}
+    if(d.odoA!=null){const g=settle(d.odoA);if(g)r.gap=g}
+    r.a=cur;r.aEst=!curReal;
+    r.b=cur!=null?cur+gps:null;
+    run.push(r);rows.push(r);
+    cur=r.b;curReal=false;
+    if(d.odoB!=null){
+      const o=settle(d.odoB);
+      r.b=d.odoB;r.bEst=false;
+      if(o)r.off=o;
+    }
   });
+  /* an odometer typed under Edit after the last trip */
+  let tail=0;
+  if(anc&&cur!=null)tail=settle(anc.km);
+  const out=rows.map(r=>{
+    const dist=(r.a!=null&&r.b!=null)?r.b-r.a:r.gps;
+    return Object.assign(r,{dist,est:r.aEst||r.bEst,
+      gap:Math.abs(r.gap)>=1?r.gap:0,off:Math.abs(r.off)>=1?r.off:0});
+  });
+  out.tail=tail;
+  return out;
 }
 function tripRow(d){
   const c=carOf(d);if(!c)return null;
@@ -2389,7 +2463,8 @@ function tripSheetHtml(d){
     '<div class="tl-rows">'+
       '<div><span>Odometer</span><b>'+rd(r.a)+' → '+rd(r.b)+'</b></div>'+
       '<div><span>Distance</span><b>'+(r.dist!=null?r.dist.toFixed(r.est?1:0):'–')+' km'+
-        (r.est?' <s>estimated from GPS</s>':' <s>GPS '+(r.gps||0).toFixed(1)+'</s>')+'</b></div>'+
+        (!r.est?' <s>GPS '+(r.gps||0).toFixed(1)+'</s>':r.fit?' <s>GPS, fitted to the readings</s>'
+          :' <s>estimated from GPS</s>')+'</b></div>'+
       '<div><span>From</span><b>'+(d.from?esc(d.from):'–')+'</b></div>'+
       '<div><span>To</span><b>'+(d.to?esc(d.to):'–')+'</b></div>'+
       (d.route?'<div><span>Route</span><b>'+esc(d.route)+'</b></div>':'')+
@@ -2451,7 +2526,7 @@ function editTrip(d){
 /* on the car's card in the Garage */
 function tripCardHtml(c){
   if(!c.log)return '';
-  const y=tripYear(c), left=PRIVATE_CAP-y.private;
+  const y=tripYear(c), left=PRIVATE_CAP-y.private, tl=tripLog(c);
   const pct=Math.min(100,y.private/PRIVATE_CAP*100);
   return '<div class="tl-card"><div class="cp-t">Trip log · '+new Date().getFullYear()+'</div>'+
     '<div class="tl-bar"><i style="width:'+pct.toFixed(1)+'%"'+(left<100?' class="hot"':'')+'></i></div>'+
@@ -2463,6 +2538,10 @@ function tripCardHtml(c){
     (y.checks?'<br><b class="tl-over">'+y.checks+' reading'+(y.checks>1?'s':'')+
       ' to check</b> — open the drive':'')+
     (!c.plate||!c.make?'<br>Add the make and plate under Edit — the log needs them.':'')+
+    (tl.tail>0?'<br><b class="tl-over">'+Math.round(tl.tail)+' km</b> between the last trip and the '+
+      'odometer you typed — a trip not recorded? Add it below.'
+     :tl.tail<0?'<br><b class="tl-over">The odometer you typed is '+Math.round(-tl.tail)+
+      ' km below the last trip</b> — a typo somewhere?':'')+
     '</div>'+handListHtml(c)+'</div>';
 }
 function handListHtml(c){
@@ -2483,18 +2562,22 @@ function handListHtml(c){
    each end of the hole, and the day. Only the times and addresses are left. */
 function missedTrip(d,r){
   if(!r||!tripCar(d))return null;
-  let a=null,b=null;
-  if(r.gap>0){b=d.odoA;a=d.odoA-r.gap}
-  else if(r.off>0&&d.odoA==null&&r.a!=null){a=Math.round(r.a);b=Math.round(r.a+r.off)}
-  if(a==null)return null;
+  let a=null,b=null,k=null;
+  if(r.gap>0&&r.a!=null){b=Math.round(r.a);a=Math.round(r.a-r.gap)}
+  else if(r.off>0&&d.odoA==null){
+    /* the start is only known if the trip before ended on a reading; if not,
+       the km are, and the log places them */
+    if(!r.aEst&&r.a!=null){a=Math.round(r.a);b=Math.round(r.a+r.off)}else k=Math.round(r.off)}
+  if(a==null&&k==null)return null;
   const rows=tripLog(carOf(d)), i=rows.findIndex(x=>x.d===d), before=i>0?rows[i-1].d:null;
   const t=x=>new Date(x).toLocaleString(undefined,{weekday:'short',day:'numeric',month:'short',
     hour:'2-digit',minute:'2-digit'});
-  return {date:ymd(d.start),odoA:a,odoB:b,from:before&&before.to||'',to:d.from||'',
+  return {date:ymd(d.start),odoA:a,odoB:b,kmv:k,from:before&&before.to||'',to:d.from||'',
     after:before?before.start:null,before:d.start,
-    note:'About '+Math.round(b-a)+' km are missing between '+
+    note:'About '+(k!=null?k:Math.round(b-a))+' km are missing between '+
       (before?'the trip of '+t(before.start):'the start of the log')+' and this one at '+
-      t(d.start)+'. The readings are filled in; add when it was and where to.'};
+      t(d.start)+'. '+(k!=null?'The km are filled in':'The readings are filled in')+
+      '; add when it was and where to.'};
 }
 function ymd(ts){const x=new Date(ts);return x.getFullYear()+'-'+
   String(x.getMonth()+1).padStart(2,'0')+'-'+String(x.getDate()).padStart(2,'0')}
@@ -2520,7 +2603,7 @@ function handTripForm(cid,tid,pre){
       {k:'a',label:'Odometer at the start',type:'number',value:v('odoA'),
        placeholder:'follows on'},
       {k:'b',label:'Odometer at the end',type:'number',value:v('odoB')},
-      {k:'kmv',label:'Km',type:'number',value:t&&t.odoB==null?(t.km||''):'',
+      {k:'kmv',label:'Km',type:'number',value:t?(t.odoB==null?(t.km||''):''):(p.kmv||''),
        hint:'only without an end reading'},
       {k:'end',label:'Arrived at',type:'time',value:t&&t.end?hhmm(t.end):'',hint:'optional'},
       {k:'from',label:'From',type:'text',value:v('from'),wide:true},
@@ -2609,7 +2692,7 @@ async function exportTripLog(cid){
     lines.push([dd(d.start),hm(d.start),end?hm(end):'',nr(r.a),nr(r.b),
       r.est?dec(r.dist):nr(r.dist),d.from||'',d.to||'',kindLabel(r.kind,true)||'niet ingedeeld',
       d.route||'',d.manual?(r.bEst?'handmatig, km opgegeven':'handmatig, kilometerteller')
-        :!r.est?'kilometerteller':r.aEst&&r.bEst?'GPS'
+        :!r.est?'kilometerteller':r.fit?'GPS, passend op tellerstanden':r.aEst&&r.bEst?'GPS'
         :r.aEst?'teller, begin geschat':'teller, eind geschat',d.manual?'':dec(r.gps),
       r.gap?(r.gap>0?nr(r.gap)+' km tussen vorige rit en deze':'stand lager dan vorige rit')
         :r.off?'teller en GPS wijken '+nr(Math.abs(r.off))+' km af':''].map(q).join(';'));
@@ -6172,7 +6255,7 @@ function heatPeriod(){
 function tanks(car){
   const fills=(car.fills||[]).slice().sort((a,b)=>a.ts-b.ts);
   if(fills.length<2)return [];
-  const out=[];
+  const out=[], rows=car.logFrom?tripLog(car):null;
   let carryL=0,carryKm=0,carryPart=0,carryC=0,carryNoC=false;
   for(let i=1;i<fills.length;i++){
     const prev=fills[i-1],f=fills[i];
@@ -6181,8 +6264,7 @@ function tanks(car){
     /* fills logged before the trip field existed carry a dash reading */
     else if(f.odo!=null&&prev.odo!=null&&f.odo>prev.odo){dist=f.odo-prev.odo;method='odo'}
     else{
-      dist=km(drives.filter(d=>d.carId===car.id&&d.start>prev.ts&&d.start<=f.ts)
-        .reduce((a,d)=>a+d.dist,0))+handKm(car,prev.ts,f.ts);
+      dist=carDist(car,prev.ts,f.ts,rows);
     }
     /* what a stretch cost is what was paid for everything that went in
        during it, partial fills included, and is only known if every one of
@@ -6230,8 +6312,7 @@ function kmSinceFill(car){
   const fills=(car.fills||[]).slice().sort((a,b)=>a.ts-b.ts);
   const last=fills[fills.length-1];
   if(!last)return null;
-  const d=km(drives.filter(x=>x.carId===car.id&&x.start>last.ts)
-    .reduce((a,x)=>a+x.dist,0))+handKm(car,last.ts,Infinity);
+  const d=carDist(car,last.ts,Infinity);
   return d>0.5?d:null;
 }
 /* ---------- a form you can walk away from ----------
@@ -6369,8 +6450,8 @@ function editCar(id){
     fields:[
       {k:'name',label:'Car name',type:'text',value:c?c.name:'',wide:true},
       {k:'ev',label:'Electric',type:'check',value:!!(c&&c.ev),wide:true},
-      {k:'odo',label:'Odometer now, km',type:'number',value:c?c.odoStart:0,
-       hint:'the real one on the dash'},
+      {k:'odo',label:'Odometer now, km',type:'number',value:c?Math.round(carKm(c)):0,
+       hint:'the real one on the dash'+(c?' — a new number counts from now on':'')},
       {k:'year',label:'Year built',type:'number',value:c&&c.year?c.year:'',
        hint:'1% more xp per year of age'},
       {k:'l100',label:c&&c.ev?'Average kWh/100 km':'Average L/100 km',type:'number',value:c&&c.l100?c.l100:'',
@@ -6393,7 +6474,8 @@ function editCar(id){
       if(typed!==''&&!yrOk)return 'That year looks wrong — 1900 to now.';
       const rec={
         id:c?c.id:'c'+Date.now(), name:name.slice(0,30),
-        odoStart:Number(v.odo)||0,
+        odoStart:c?c.odoStart:(Number(v.odo)||0),
+        odoNow:c?c.odoNow||null:null,
         l100:v.l100?Number(v.l100)||null:null,
         price:v.price?Number(v.price)||null:null,
         year:yrOk?yr:null,
@@ -6408,11 +6490,26 @@ function editCar(id){
            retired car quietly brings it back. */
         retired:c?c.retired||null:null
       };
+      /* A changed odometer is a reading taken now. With a trip log it is kept
+         as one, so the trips before it stay as they were and any difference
+         shows up as a hole to fill; without one the starting figure simply
+         moves, which is what a correction of it means. */
+      let odoMsg='';
+      if(c){
+        const typedOdo=Math.round(Number(v.odo)), was=carKm(c);
+        if(typedOdo>0&&Math.abs(typedOdo-was)>=1){
+          if(c.logFrom&&tripLog(c).length){rec.odoNow={ts:Date.now(),km:typedOdo}}
+          else rec.odoStart=Math.max(0,(c.odoStart||0)+typedOdo-was);
+          odoMsg=' · odometer '+typedOdo.toLocaleString()+' km';
+        }
+      }
       if(c)Object.assign(c,rec); else cars.push(rec);
       if(!settings.activeCar){settings.activeCar=rec.id;await saveV2(K_SET,settings)}
       await saveV2(K_CAR,cars);
       render();
-      toast('Saved.');
+      const tl=c&&c.logFrom?tripLog(c):null;
+      toast('Saved'+odoMsg+(tl&&tl.tail>0?' · '+Math.round(tl.tail)+
+        ' km more than the trip log — a trip not recorded? Add it from the card.':'')+'.');
       return null;
     }});
   /* the two fuel fields say litres or kWh as Electric is ticked */
@@ -6926,6 +7023,16 @@ function bonusXp(){return varietyXp()+serviceXp()+economyXp()+regionXp()+carBond
     if(!v){v=raw(d);xpMemo.set(d,v)}
     return v;
   };
+  /* the trip log and the tanks are asked for once per drive in a render
+     (every drive's fuel goes through its car's measured average) */
+  const memo=(fn,tag)=>function(c){
+    if(!xpMemo||!c)return fn(c);
+    const k=tag+c.id;let v=xpMemo.get(k);
+    if(!v){v=fn(c);xpMemo.set(k,v)}
+    return v;
+  };
+  tripLog=memo(tripLog,'tl:');
+  tanks=memo(tanks,'tk:');
   const whole=render;
   render=function(){
     if(xpMemo)return whole();        // already inside one
