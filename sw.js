@@ -1,6 +1,6 @@
 /* ODO service worker: app shell cached for offline, map tiles cached as you drive them */
-const SHELL='odo-shell-v45', TILES='odo-tiles-v1';
-const FILES=['./','./index.html','./app.css?v=45','./app.js?v=45','./manifest.webmanifest',
+const SHELL='odo-shell-v46', TILES='odo-tiles-v1';
+const FILES=['./','./index.html','./app.css?v=46','./app.js?v=46','./manifest.webmanifest',
   'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js',
   'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css'];
 

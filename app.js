@@ -1,6 +1,6 @@
 /* shown in the Garage, so which code a phone is actually running is checkable
    rather than guessable */
-const BUILD='2026-12-28 · share a drive on a real map · assets v45';
+const BUILD='2026-12-29 · the trip log starts from the reading you typed · assets v46';
 
 /* ============ storage ============ */
 const K_DRV='odo.drives.v1', K_CAR='odo.cars.v1', K_SET='odo.settings.v1';
@@ -2178,7 +2178,16 @@ function tripCar(d){const c=carOf(d);return c&&c.log&&inLog(c,d)?c:null}
 /* every drive of a car in order, with its readings worked out */
 function tripLog(c){
   const ds=drives.filter(d=>d.carId===c.id&&inLog(c,d)).sort((a,b)=>a.start-b.start);
+  /* The first trip starts where the car stood when the log began: the
+     odometer typed when the car was added, plus anything it drove before the
+     log was switched on. For a car added with the log on that is the number
+     read off the dash, so it counts as a reading and not a guess. */
   let prev=null,prevEst=true;
+  if(c.odoStart>0){
+    const before=drives.filter(d=>d.carId===c.id&&!inLog(c,d));
+    prev=c.odoStart+km(before.reduce((a,d)=>a+d.dist,0));
+    prevEst=before.length>0;
+  }
   return ds.map(d=>{
     const gps=km(d.dist);
     let a=null,aEst=true,b=null,bEst=true;
