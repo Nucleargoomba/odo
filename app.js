@@ -1,6 +1,6 @@
 /* shown in the Garage, so which code a phone is actually running is checkable
    rather than guessable */
-const BUILD='2026-12-29 · the odometer is the truth; kWh in perspective · assets v49';
+const BUILD='2026-12-29 · the 500 private km pro rata for part of a year · assets v50';
 
 /* ============ storage ============ */
 const K_DRV='odo.drives.v1', K_CAR='odo.cars.v1', K_SET='odo.settings.v1';
@@ -2248,6 +2248,18 @@ function renderShCar(id){
 const KINDS=[['commute','Commute','Woon-werk'],['work','Business','Zakelijk'],
              ['private','Private','Privé']];
 const PRIVATE_CAP=500;
+/* The 500 is for a whole year. For a car you have for part of one — the year
+   you get it, the year you hand it back — it shrinks with the days you had
+   it: ten months is 10/12 × 500 = 416 km, as the Belastingdienst works it.
+   The log's start stands in for the day the car came. */
+function privateCap(c,yr){
+  const y=yr||new Date().getFullYear();
+  const a=new Date(y,0,1).getTime(), b=new Date(y+1,0,1).getTime();
+  const from=Math.max(a,c.logFrom?new Date(new Date(c.logFrom).setHours(0,0,0,0)).getTime():a);
+  const to=Math.min(b,c.retired||b);
+  const part=Math.max(0,Math.min(1,Math.round((to-from)/864e5)/Math.round((b-a)/864e5)));
+  return {km:PRIVATE_CAP*part,part};
+}
 function kindLabel(k,nl){const x=KINDS.find(y=>y[0]===k);return x?x[nl?2:1]:''}
 /* the log starts the day it is switched on: drives from before then were
    never meant to be in it, and counting them would show months of trips as
@@ -2526,12 +2538,16 @@ function editTrip(d){
 /* on the car's card in the Garage */
 function tripCardHtml(c){
   if(!c.log)return '';
-  const y=tripYear(c), left=PRIVATE_CAP-y.private, tl=tripLog(c);
-  const pct=Math.min(100,y.private/PRIVATE_CAP*100);
+  const cap=privateCap(c), y=tripYear(c), left=cap.km-y.private, tl=tripLog(c);
+  const pct=cap.km>0?Math.min(100,y.private/cap.km*100):100;
+  const capT=cap.part<1?(cap.km<10?cap.km.toFixed(1):Math.round(cap.km)):PRIVATE_CAP;
   return '<div class="tl-card"><div class="cp-t">Trip log · '+new Date().getFullYear()+'</div>'+
     '<div class="tl-bar"><i style="width:'+pct.toFixed(1)+'%"'+(left<100?' class="hot"':'')+'></i></div>'+
-    '<div class="c-meta">'+Math.round(y.private)+' of '+PRIVATE_CAP+' km private'+
-      (left>=0?' · '+Math.round(left)+' left':' · <b class="tl-over">'+Math.round(-left)+' over</b>')+
+    '<div class="c-meta">'+Math.round(y.private)+' of '+capT+' km private'+
+      (left>=0?' · '+(left<10?left.toFixed(1):Math.round(left))+' left'
+        :' · <b class="tl-over">'+Math.round(-left)+' over</b>')+
+    (cap.part<1?'<br>The 500 shrinks with the part of the year you have the car: '+
+      Math.round(cap.part*365)+' of 365 days this year.':'')+
     '<br>'+Math.round(y.commute)+' km commuting · '+Math.round(y.work)+' km business'+
     (y.none>0.5?'<br><b class="tl-over">'+Math.round(y.none)+' km not marked</b> — '+
       'an unmarked trip would be taken as private':'')+
@@ -2698,10 +2714,12 @@ async function exportTripLog(cid){
         :r.off?'teller en GPS wijken '+nr(Math.abs(r.off))+' km af':''].map(q).join(';'));
   });
   lines.push('');
-  lines.push(['Jaar','Woon-werk km','Zakelijk km','Privé km','Niet ingedeeld km'].join(';'));
+  lines.push(['Jaar','Woon-werk km','Zakelijk km','Privé km','Niet ingedeeld km',
+    'Toegestaan privé km'].join(';'));
   [...new Set(rows.map(r=>new Date(r.d.start).getFullYear()))].forEach(y=>{
     const t=tripYear(c,y);
-    lines.push([y,nr(t.commute),nr(t.work),nr(t.private),nr(t.none)].join(';'));
+    lines.push([y,nr(t.commute),nr(t.work),nr(t.private),nr(t.none),
+      dec(privateCap(c,y).km)].join(';'));
   });
   dl('rittenregistratie-'+(c.plate||c.name).replace(/[^\w-]+/g,'')+'-'+
      new Date().toISOString().slice(0,10)+'.csv','﻿'+lines.join('\r\n'),'text/csv');

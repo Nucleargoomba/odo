@@ -548,7 +548,10 @@ as business. Addresses are looked up from where the GPS saw the trip start
 and end, which is a house or two out once the car is rolling, and can be
 corrected in the drive's sheet along with the readings and the route.
 
-The Garage shows private kilometres this calendar year against the 500, what
+The 500 is for a whole year: for a car you have part of a year, the year it
+comes or goes, it shrinks with the days you had it, so a car that arrives on
+29 December allows about 4 private km that year. The Garage shows private
+kilometres this calendar year against that allowance, what
 is still unmarked (which would be taken as private) and how many readings need
 checking. The export is a CSV in Dutch, separated by semicolons so Dutch Excel
 opens it, with a total per year. It is a self-kept log, not a certified
