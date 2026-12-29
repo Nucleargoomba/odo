@@ -1,6 +1,6 @@
 /* shown in the Garage, so which code a phone is actually running is checkable
    rather than guessable */
-const BUILD='2026-12-29 · the trip log starts from the reading you typed · assets v46';
+const BUILD='2026-12-29 · electric cars: charges, kWh and home charging · assets v47';
 
 /* ============ storage ============ */
 const K_DRV='odo.drives.v1', K_CAR='odo.cars.v1', K_SET='odo.settings.v1';
@@ -267,6 +267,25 @@ function streak(){
 
 /* ============ fuel ============ */
 function carOf(d){return cars.find(c=>c.id===d.carId)||null}
+/* An electric car runs on the same machinery as a petrol one: a charge is a
+   fill-up, kWh stand where litres stood, and a stretch between two charges
+   is measured exactly the way a tank is. The stored fields keep their names
+   (litres, l100, price), so for an electric car they hold kWh, kWh/100 km and
+   €/kWh. The one rule that follows is that the two are never added together
+   or ranked against each other — everything that sums across cars splits
+   them. */
+function isEv(c){return !!(c&&c.ev)}
+function EU(c){return isEv(c)
+  ?{u:'kWh',r:'kWh/100 km',r2:'kWh/100',fill:'charge',Fill:'Charge',pu:'kWh',
+    bought:'kWh charged',fuel:'charging',dp:1}
+  :{u:'L',r:'L/100 km',r2:'L/100',fill:'fill-up',Fill:'Fill-up',pu:'L',
+    bought:'L bought',fuel:'fuel',dp:1}}
+/* fuel and energy over a set of drives, kept apart */
+function energyOf(ds){
+  let l=0,k=0;
+  ds.forEach(d=>{const v=fuelOf(d);if(v==null)return;if(isEv(carOf(d)))k+=v;else l+=v});
+  return {l,k};
+}
 function fuelOf(d){
   const c=carOf(d);if(!c)return null;
   const rate=measuredL100(c)||c.l100;
@@ -1056,7 +1075,7 @@ function render(){
   const totXp=drives.reduce((a,d)=>a+driveXp(d),0)+streak()*20+challengeXp()+bonusXp();
   const lvl=levelOf(totXp), base=need(lvl), nxt=need(lvl+1);
   const topKmh=Math.round(Math.max(0,...drives.map(d=>d.top))*3.6);
-  const litres=drives.reduce((a,d)=>a+(fuelOf(d)||0),0);
+  const en=energyOf(drives), litres=en.l;
   const cost=drives.reduce((a,d)=>a+(costOf(d)||0),0);
 
   drawOdo(km(totM));
@@ -1089,7 +1108,11 @@ function render(){
   const sm=drives.map(smoothOf).filter(v=>v!=null);
   $('sG').innerHTML=gs.length?Math.max(...gs).toFixed(2)+'<s>g</s>':'–';
   $('sSmooth').innerHTML=sm.length?Math.round(sm.reduce((a,b)=>a+b,0)/sm.length)+'<s>/100</s>':'–';
-  $('sFuel').innerHTML=litres>0?litres.toFixed(0)+'<s>L</s>':'–';
+  $('sFuel').innerHTML=(litres>0||en.k>0)
+    ?[litres>0?litres.toFixed(0)+'<s>L</s>':'',en.k>0?en.k.toFixed(0)+'<s>kWh</s>':'']
+      .filter(Boolean).join(' '):'–';
+  {const k=$('sFuelK');if(k)k.textContent=en.k>0&&!(litres>0)?'Energy used'
+    :en.k>0?'Fuel & energy':'Fuel burned'}
   $('sCost').innerHTML=cost>0?'€'+Math.round(cost).toLocaleString():'–';
 
   renderDrives();
@@ -1275,17 +1298,20 @@ function compareHtml(){
   g+=row('Logged here',S.map(s=>num(s.km,v=>Math.round(v).toLocaleString(),'km')),-1);
   g+=row('Drives',S.map(s=>String(s.drives)),-1);
 
+  /* litres and kWh are not the same thing, so a row mixing them has no winner;
+     cost to move, below, is where a petrol car and an electric one compare */
   const l=S.map(s=>s.l100);
+  const oneUnit=new Set(S.map(s=>isEv(s.car))).size===1;
   g+=row('Consumption',S.map((s,i)=>
-    s.l100!=null?s.l100.toFixed(1)+'<s>L/100 km</s>'
-    :s.l100est?'<s class="cmp-est">'+s.l100est.toFixed(1)+' est.</s>'
-    :'<s class="cmp-none">needs two fill-ups</s>'),bestIn(l),'measured');
+    s.l100!=null?s.l100.toFixed(1)+'<s>'+EU(s.car).r+'</s>'
+    :s.l100est?'<s class="cmp-est">'+s.l100est.toFixed(1)+' '+EU(s.car).r2+' est.</s>'
+    :'<s class="cmp-none">needs two '+EU(s.car).fill+'s</s>'),oneUnit?bestIn(l):-1,'measured');
 
   const p=S.map(s=>s.per100);
   g+=row('Cost to move',S.map(s=>num(s.per100,v=>'€'+v.toFixed(2),'/100 km')),
     bestIn(p));
 
-  g+=row('Fuel bought',S.map(s=>s.spend>0?'€'+Math.round(s.spend):
+  g+=row('Fuel / charging',S.map(s=>s.spend>0?'€'+Math.round(s.spend):
     '<s class="cmp-none">–</s>'),-1);
 
   g+=row('Xp earned',S.map(s=>num(s.xpPer,v=>Math.round(v),'/100 km')),-1,
@@ -1299,8 +1325,8 @@ function compareHtml(){
     '<div class="cmp-wrap"><div class="cmp" style="grid-template-columns:'+
     'minmax(96px,1.2fr) repeat('+S.length+',minmax(84px,1fr))">'+g+'</div></div>'+
     (thin?'<div class="foot" style="margin-top:8px">'+
-      (thin===S.length?'Neither car has a measured tank yet — two fill-ups each and '+
-        'these fill in.':'One car has no measured tank yet. Two fill-ups and it joins in.')+
+      (thin===S.length?'No car has anything measured yet — two fill-ups or charges each and '+
+        'these fill in.':'One car has nothing measured yet. Two fill-ups or charges and it joins in.')+
       '</div>':'');
 }
 
@@ -1444,8 +1470,9 @@ function renderCars(){
       '<div class="c-head"><div class="c-name">'+esc(c.name)+'</div>'+
       '<div class="c-odo">'+Math.round(total).toLocaleString()+' km</div></div>'+
       '<div class="c-meta">'+mine.toFixed(0)+' km logged here'+
-      (measuredL100(c)?' · '+measuredL100(c).toFixed(1)+' L/100 km measured'
-        :(c.l100?' · '+c.l100+' L/100 km estimated':''))+(c.price?' · €'+c.price+'/L':'')+
+      (isEv(c)?' · electric':'')+
+      (measuredL100(c)?' · '+measuredL100(c).toFixed(1)+' '+EU(c).r+' measured'
+        :(c.l100?' · '+c.l100+' '+EU(c).r+' estimated':''))+(c.price?' · €'+c.price+'/'+EU(c).pu:'')+
       (c.year?' · '+c.year+' · +'+
         Math.round(carAgeAt(c,Date.now())*AGE_PCT*100)+'% xp':'')+
       (settings.activeCar===c.id?' · active':'')+'</div>'+
@@ -2122,7 +2149,7 @@ function askCar(d){
    says nothing about what you are driving now. */
 function fuelCell(d){
   const l=fuelOf(d),cst=costOf(d);
-  $('shFuel').innerHTML=l!=null?(l.toFixed(1)+' L'+(cst?'<s>€'+cst.toFixed(2)+'</s>':'')):'–';
+  $('shFuel').innerHTML=l!=null?(l.toFixed(1)+' '+EU(carOf(d)).u+(cst?'<s>€'+cst.toFixed(2)+'</s>':'')):'–';
 }
 function renderShCar(id){
   const box=$('shCar');if(!box)return;
@@ -3828,13 +3855,15 @@ function placeLabel(p){
 /* ---------- CSV out, GPX in ---------- */
 function toCsv(){
   const head='start,name,km,duration_s,moving_s,elapsed_s,stopped_s,top_kmh,climb_m,'+
-    'twist_deg_per_km,smoothness,peak_g,litres,cost_eur,temp_c,weather\n';
+    'twist_deg_per_km,smoothness,peak_g,litres,kwh,cost_eur,temp_c,weather\n';
   return head+drives.slice().sort((a,b)=>a.start-b.start).map(d=>[
     new Date(d.start).toISOString(),JSON.stringify(d.name),km(d.dist).toFixed(2),
     Math.round(d.dur),Math.round(d.dur-(d.idle||0)),Math.round(spanOf(d)),
     Math.round(stoppedOf(d)),Math.round(d.top*3.6),gainOf(d)||0,
     d.twist!=null?d.twist:'',smoothOf(d)!=null?smoothOf(d):'',gOf(d)!=null?gOf(d):'',
-    (fuelOf(d)||'')&&fuelOf(d).toFixed(2),(costOf(d)||'')&&costOf(d).toFixed(2),
+    isEv(carOf(d))?'':(fuelOf(d)||'')&&fuelOf(d).toFixed(2),
+    isEv(carOf(d))?(fuelOf(d)||'')&&fuelOf(d).toFixed(2):'',
+    (costOf(d)||'')&&costOf(d).toFixed(2),
     d.wx?d.wx.t:'',d.wx?(WX[d.wx.code]||''):''
   ].join(',')).join('\n');
 }
@@ -4589,7 +4618,7 @@ function chartLength(ds){
 function chartFuel(ds){
   const car=cars.find(c=>c.id===settings.activeCar)||cars[0]||null;
   if(!car)return '<div class="empty">No car in the Garage yet.</div>';
-  const st=fuelStats(car), measured=measuredL100(car)!=null;
+  const st=fuelStats(car), measured=measuredL100(car)!=null, U=EU(car);
   let out='';
 
   /* cost per 100 km, by month */
@@ -4636,10 +4665,10 @@ function chartFuel(ds){
       Y(x.l100).toFixed(1)).join('')+'"/>';
     t.forEach((x,i)=>s+='<circle class="dot" cx="'+X(i).toFixed(1)+'" cy="'+
       Y(x.l100).toFixed(1)+'" r="3"><title>'+shortDate(x.ts)+' · '+x.l100.toFixed(1)+
-      ' L/100 km · '+x.km.toFixed(0)+' km on '+x.litres.toFixed(1)+' L ('+x.method+
+      ' '+U.r+' · '+x.km.toFixed(0)+' km on '+x.litres.toFixed(1)+' '+U.u+' ('+x.method+
       ')</title></circle>');
     s+=txt(a.pl-4,Y(st.avg)+3,st.avg.toFixed(1),'tick','end');
-    s+=txt(a.pl+4,a.pt+6,'L/100 km per tank · dashed is your measured average','tick');
+    s+=txt(a.pl+4,a.pt+6,U.r+' per '+(isEv(car)?'charge':'tank')+' · dashed is your measured average','tick');
     s+=txt(a.pl,a.h-6,shortDate(t[0].ts),'tick');
     s+=txt(a.w-a.pr,a.h-6,shortDate(t[t.length-1].ts),'tick','end');
     out+='<div class="ch-block">'+svgWrap(s,{h:150})+'</div>';
@@ -4648,16 +4677,16 @@ function chartFuel(ds){
   /* the lifetime figures, measured where they can be */
   const rows=[];
   if(st){
-    rows.push(['measured consumption',st.avg.toFixed(1)+' L/100 km']);
-    rows.push(['best tank / worst',st.best.toFixed(1)+' / '+st.worst.toFixed(1)]);
+    rows.push(['measured consumption',st.avg.toFixed(1)+' '+U.r]);
+    rows.push([(isEv(car)?'best charge':'best tank')+' / worst',st.best.toFixed(1)+' / '+st.worst.toFixed(1)]);
     if(st.perKm!=null&&st.spend>0)
       rows.push(['cost to move it','€'+(st.perKm*100).toFixed(2)+' / 100 km']);
     if(st.last&&st.last.pricePerL)
-      rows.push(['last price paid','€'+st.last.pricePerL.toFixed(3)+' / L']);
-    if(st.spend>0)rows.push(['spent on fuel','€'+st.spend.toFixed(2)]);
+      rows.push(['last price paid','€'+st.last.pricePerL.toFixed(3)+' / '+U.pu]);
+    if(st.spend>0)rows.push(['spent on '+U.fuel,'€'+st.spend.toFixed(2)]);
   }else if(car.l100){
-    rows.push(['estimated consumption',(+car.l100).toFixed(1)+' L/100 km']);
-    if(car.price)rows.push(['price in the car record','€'+(+car.price).toFixed(3)+' / L']);
+    rows.push(['estimated consumption',(+car.l100).toFixed(1)+' '+U.r]);
+    if(car.price)rows.push(['price in the car record','€'+(+car.price).toFixed(3)+' / '+U.pu]);
   }
   if(rows.length)out+='<div class="recs" style="margin-top:10px">'+rows.map(r=>
     '<div class="rec"><span class="k">'+r[0]+'</span><span class="v">'+r[1]+
@@ -4665,12 +4694,12 @@ function chartFuel(ds){
 
   if(!st){
     out+='<div class="ch-note">'+((car.fills||[]).length<1
-      ? 'Log a fill-up and this starts measuring. Until then every figure here is the estimate you typed into the car record.'
-      : 'One fill-up logged. A tank is the stretch between two of them, so the next one turns these from an estimate into a measurement.')+
+      ? 'Log a '+U.fill+' and this starts measuring. Until then every figure here is the estimate you typed into the car record.'
+      : 'One '+U.fill+' logged. The stretch between two of them is what gets measured, so the next one turns these from an estimate into a measurement.')+
       '</div>';
   }else if(st.trend!=null&&Math.abs(st.trend)>=0.2){
     out+='<div class="ch-note">Consumption has moved <b>'+Math.abs(st.trend).toFixed(1)+
-      ' L/100 km '+(st.trend>0?'up':'down')+'</b> since your first tanks.</div>';
+      ' '+U.r+' '+(st.trend>0?'up':'down')+'</b> since your first '+(isEv(car)?'charges':'tanks')+'.</div>';
   }
   return out||'<div class="empty">Nothing to show yet.</div>';
 }
@@ -4992,9 +5021,10 @@ function reviewCards(months){
     s:twistLabel(twisty.twist)+' · '+fmtDate(twisty.start)});
   if(rs&&rs.n>1)cards.push({k:'Most repeated route',v:rs.r.name,s:rs.n+' runs, median '+mins(rs.r.med)});
   if(newKm>0)cards.push({k:'Road you had never driven',v:newKm.toFixed(0)+' km',s:'first time on all of it'});
-  const l=ds.reduce((a,d)=>a+(fuelOf(d)||0),0);
-  if(l>0)cards.push({k:'Fuel burned',v:l.toFixed(0)+' L',s:'about €'+
-    ds.reduce((a,d)=>a+(costOf(d)||0),0).toFixed(0)});
+  const en=energyOf(ds);
+  const spent=ev=>ds.filter(d=>isEv(carOf(d))===ev).reduce((a,d)=>a+(costOf(d)||0),0);
+  if(en.l>0)cards.push({k:'Fuel burned',v:en.l.toFixed(0)+' L',s:'about €'+spent(false).toFixed(0)});
+  if(en.k>0)cards.push({k:'Energy used',v:en.k.toFixed(0)+' kWh',s:'about €'+spent(true).toFixed(0)});
   return cards;
 }
 
@@ -5177,7 +5207,7 @@ function tripFuel(metres){
   const l=km(metres)*rate/100;
   const st=fuelStats(c);
   const price=(st&&st.last&&st.last.pricePerL)||c.price;
-  return {l,cost:price?l*price:null};
+  return {l,cost:price?l*price:null,U:EU(c)};
 }
 function driveSuggestion(){
   const home=homePlace();
@@ -5202,8 +5232,8 @@ function driveSuggestion(){
     (x.runs>1?' over '+x.runs+' runs':'')+', best run '+when+
     '. There and back is roughly '+(trip/1000).toFixed(0)+' km and '+
     Math.round(trip/1000/avg*60)+' min'+
-    (f&&f.cost!=null?', about \u20ac'+f.cost.toFixed(2)+' of fuel':
-     f?', about '+f.l.toFixed(1)+' L of fuel':'')+'.';
+    (f&&f.cost!=null?', about \u20ac'+f.cost.toFixed(2)+' of '+f.U.fuel:
+     f?', about '+f.l.toFixed(1)+' '+f.U.u+' of '+f.U.fuel:'')+'.';
 }
 function renderNudge(){
   const n=thinnestDirection();
@@ -5686,13 +5716,13 @@ const DETECTORS=[
   const st=fuelStats(car);
   if(!st||st.n<4||st.trend==null||Math.abs(st.trend)<0.4)return null;
   return {s:64,tone:st.trend>0?'bad':'good',
-    h:'Fuel consumption has '+(st.trend>0?'crept up':'come down')+' to '+
-      st.avg.toFixed(1)+' L/100 km.',
-    t:'Measured across '+st.n+' tanks, consumption is '+
-      Math.abs(st.trend).toFixed(1)+' L/100 km '+(st.trend>0?'higher':'lower')+
-      ' than when you started logging fill-ups.',
-    c:'That is '+Math.abs(st.trend).toFixed(1)+' L/100 km '+
-      (st.trend>0?'worse':'better')+' than your first few tanks.'};
+    h:(isEv(car)?'Energy use':'Fuel consumption')+' has '+(st.trend>0?'crept up':'come down')+' to '+
+      st.avg.toFixed(1)+' '+EU(car).r+'.',
+    t:'Measured across '+st.n+(isEv(car)?' charges':' tanks')+', consumption is '+
+      Math.abs(st.trend).toFixed(1)+' '+EU(car).r+' '+(st.trend>0?'higher':'lower')+
+      ' than when you started logging '+EU(car).fill+'s.',
+    c:'That is '+Math.abs(st.trend).toFixed(1)+' '+EU(car).r+' '+
+      (st.trend>0?'worse':'better')+' than your first few '+(isEv(car)?'charges':'tanks')+'.'};
 }},
 /* --- maintenance --- */
 {id:'service',cat:'maintenance',sticky:1,f:c=>{
@@ -6003,7 +6033,7 @@ function tanks(car){
   const fills=(car.fills||[]).slice().sort((a,b)=>a.ts-b.ts);
   if(fills.length<2)return [];
   const out=[];
-  let carryL=0,carryKm=0,carryPart=0;
+  let carryL=0,carryKm=0,carryPart=0,carryC=0,carryNoC=false;
   for(let i=1;i<fills.length;i++){
     const prev=fills[i-1],f=fills[i];
     let dist=null,method='gps';
@@ -6014,15 +6044,20 @@ function tanks(car){
       dist=km(drives.filter(d=>d.carId===car.id&&d.start>prev.ts&&d.start<=f.ts)
         .reduce((a,d)=>a+d.dist,0));
     }
-    if(!dist||dist<1){carryL+=f.litres;carryKm+=dist||0;carryPart++;continue}
-    if(f.full===false){carryL+=f.litres;carryKm+=dist;carryPart++;continue}
+    /* what a stretch cost is what was paid for everything that went in
+       during it, partial fills included, and is only known if every one of
+       them has a price */
+    const addC=()=>{if(f.cost>0)carryC+=f.cost;else carryNoC=true};
+    if(!dist||dist<1){carryL+=f.litres;carryKm+=dist||0;carryPart++;addC();continue}
+    if(f.full===false){carryL+=f.litres;carryKm+=dist;carryPart++;addC();continue}
+    addC();
     const litres=carryL+f.litres, kmv=carryKm+dist;
-    const cost=(f.cost||0)+ (carryL?0:0);
-    out.push({ts:f.ts,km:kmv,litres,cost:f.cost||0,
-      l100:litres/kmv*100, eurPerKm:f.cost?f.cost/kmv:null,
+    const paid=carryNoC?null:carryC;
+    out.push({ts:f.ts,km:kmv,litres,cost:f.cost||0,paid,
+      l100:litres/kmv*100, eurPerKm:paid?paid/kmv:null,
       pricePerL:f.cost&&f.litres?f.cost/f.litres:null,
       method,partials:carryPart});
-    carryL=0;carryKm=0;carryPart=0;
+    carryL=0;carryKm=0;carryPart=0;carryC=0;carryNoC=false;
   }
   return out;
 }
@@ -6040,8 +6075,14 @@ function fuelStats(car){
   const spend=(car.fills||[]).reduce((a,f)=>a+(f.cost||0),0);
   const litres=(car.fills||[]).reduce((a,f)=>a+(f.litres||0),0);
   const totKm=t.reduce((a,x)=>a+x.km,0);
+  /* Cost to move counts only measured stretches with a known price. All the
+     money ever spent over the measured km also counted the baseline fill and
+     any top-up whose km are not measured yet: on a new car that read four
+     times too high. */
+  const priced=t.filter(x=>x.paid);
+  const pKm=priced.reduce((a,x)=>a+x.km,0), pEur=priced.reduce((a,x)=>a+x.paid,0);
   return {n:t.length,avg:measuredL100(car),best:Math.min(...l100),worst:Math.max(...l100),
-    spend,litres,totKm,perKm:totKm?spend/totKm:null,
+    spend,litres,totKm,perKm:pKm?pEur/pKm:null,
     last:t[t.length-1],trend:t.length>=4
       ? (median(l100.slice(-3))-median(l100.slice(0,3))) : null};
 }
@@ -6123,36 +6164,46 @@ function openFillForm(cid){
   if(!car)return;
   const first=!(car.fills||[]).length;
   const sug=kmSinceFill(car);
+  const ev=isEv(car), U=EU(car);
   const fields=[
-    {k:'litres',label:'Litres',type:'number',placeholder:'0.00'},
+    {k:'litres',label:ev?'kWh charged':'Litres',type:'number',placeholder:'0.00',
+     hint:ev?'from the charger, its app or the bill — not the car\'s screen':undefined},
     {k:'cost',label:'Cost €',type:'number',placeholder:'optional'}
   ];
-  if(!first)fields.push({k:'km',label:'Kilometres since the last fill-up',
+  if(!first)fields.push({k:'km',label:'Kilometres since the last '+U.fill,
     type:'number',wide:true,
     placeholder:sug?sug.toFixed(1)+' from your drives'
       :'blank to use your drives'});
-  fields.push({k:'full',label:'Filled it right up',type:'check',value:true,wide:true});
+  /* An electric car is rarely charged to 100 %, so full here means back to
+     the level you usually charge to: what went in then replaced what was
+     used, which is all the measurement needs. */
+  fields.push({k:'full',label:ev?'Charged back to my usual level':'Filled it right up',
+    type:'check',value:true,wide:true});
+  if(ev)fields.push({k:'home',label:'Charged at home',type:'check',
+    value:!!((car.fills||[]).slice(-1)[0]||{}).home,wide:true});
   openForm({
-    id:'fill.'+cid, title:'Fill-up', save:'Save fill-up', fields,
-    note:first?'The first fill-up is the baseline. The next one gives you a '+
-      'consumption figure.':null,
+    id:'fill.'+cid, title:U.Fill, save:'Save '+U.fill, fields,
+    note:first?'The first '+U.fill+' is the baseline. The next one gives you a '+
+      'consumption figure.'+(ev?' The charger counts what you pay for, charging '+
+      'losses included, so this reads a little above the car\'s own figure.':''):null,
     onSave:async v=>{
       const litres=Number(v.litres);
-      if(!(litres>0))return 'How many litres went in?';
+      if(!(litres>0))return ev?'How many kWh went in?':'How many litres went in?';
       const cost=v.cost?Number(v.cost)||null:null;
       const dist=v.km?Number(v.km)||null:null;
       car.fills=car.fills||[];
       car.fills.push({id:'f'+Date.now(),ts:Date.now(),litres,
         cost:(cost&&cost>0)?cost:null,
         km:(dist&&dist>0)?dist:null,
-        full:!!v.full});
+        full:!!v.full,
+        home:ev?!!v.home:undefined});
       await saveV2(K_CAR,cars);
       render();
       const t=tanks(car);
       if(t.length){
         const last=t[t.length-1];
-        toast(last.l100.toFixed(1)+' L/100 km over the last '+Math.round(last.km)+' km.');
-      }else toast('Logged. The next fill-up gives you a consumption figure.');
+        toast(last.l100.toFixed(1)+' '+U.r+' over the last '+Math.round(last.km)+' km.');
+      }else toast('Logged. The next '+U.fill+' gives you a consumption figure.');
       return null;
     }});
 }
@@ -6164,13 +6215,14 @@ function editCar(id){
     save:c?'Save car':'Add car',
     fields:[
       {k:'name',label:'Car name',type:'text',value:c?c.name:'',wide:true},
+      {k:'ev',label:'Electric',type:'check',value:!!(c&&c.ev),wide:true},
       {k:'odo',label:'Odometer now, km',type:'number',value:c?c.odoStart:0,
        hint:'the real one on the dash'},
       {k:'year',label:'Year built',type:'number',value:c&&c.year?c.year:'',
        hint:'1% more xp per year of age'},
-      {k:'l100',label:'Average L/100 km',type:'number',value:c&&c.l100?c.l100:'',
+      {k:'l100',label:c&&c.ev?'Average kWh/100 km':'Average L/100 km',type:'number',value:c&&c.l100?c.l100:'',
        hint:'optional, until two fill-ups measure it'},
-      {k:'price',label:'Fuel price €/L',type:'number',value:c&&c.price?c.price:'',
+      {k:'price',label:c&&c.ev?'Charging price €/kWh':'Fuel price €/L',type:'number',value:c&&c.price?c.price:'',
        hint:'optional, until a fill-up says otherwise'},
       {k:'make',label:'Make and model',type:'text',value:c&&c.make?c.make:'',
        hint:'for the trip log'},
@@ -6192,6 +6244,7 @@ function editCar(id){
         l100:v.l100?Number(v.l100)||null:null,
         price:v.price?Number(v.price)||null:null,
         year:yrOk?yr:null,
+        ev:!!v.ev,
         make:String(v.make||'').trim().slice(0,40)||null,
         plate:String(v.plate||'').trim().toUpperCase().slice(0,12)||null,
         log:!!v.log,
@@ -6209,6 +6262,16 @@ function editCar(id){
       toast('Saved.');
       return null;
     }});
+  /* the two fuel fields say litres or kWh as Electric is ticked */
+  const ev=$('fm_ev');
+  const relabel=()=>{
+    const on=ev.checked;
+    [['fm_l100',on?'Average kWh/100 km':'Average L/100 km'],
+     ['fm_price',on?'Charging price €/kWh':'Fuel price €/L']].forEach(([id,t])=>{
+      const el=$(id);if(el&&el.parentNode.firstChild.nodeType===3)el.parentNode.firstChild.textContent=t;
+    });
+  };
+  if(ev){ev.addEventListener('change',relabel);relabel()}
 }
 async function delFill(cid,fid){
   const car=cars.find(x=>x.id===cid);if(!car)return;
@@ -6217,16 +6280,17 @@ async function delFill(cid,fid){
 }
 function renderFuel(car){
   const st=fuelStats(car), fills=(car.fills||[]).slice().sort((a,b)=>b.ts-a.ts);
+  const U=EU(car);
   if(!fills.length)
-    return '<div class="fuel"><div class="c-meta">No fill-ups logged. Add two and you get real consumption.</div>'+
+    return '<div class="fuel"><div class="c-meta">No '+U.fill+'s logged. Add two and you get real consumption.</div>'+
       '<div class="row" style="margin-top:8px"><button class="ghost key" data-fill="'+car.id+
-      '">Log a fill-up</button></div></div>';
+      '">Log a '+U.fill+'</button></div></div>';
   const t=tanks(car);
   let head='';
   if(st){
     const tr=st.trend;
     head='<div class="fuel-head"><div class="fuel-n">'+st.avg.toFixed(1)+
-      '<s>L/100 km measured</s></div><div class="fuel-sub">'+
+      '<s>'+U.r+' measured</s></div><div class="fuel-sub">'+
       'best '+st.best.toFixed(1)+' · worst '+st.worst.toFixed(1)+
       (st.perKm?' · €'+st.perKm.toFixed(2)+'/km':'')+
       (tr!=null&&Math.abs(tr)>0.25?' · '+(tr>0?'up':'down')+' '+Math.abs(tr).toFixed(1)+
@@ -6236,24 +6300,43 @@ function renderFuel(car){
     const tk=t.find(x=>x.ts===f.ts);
     return '<div class="fill"><div><div class="fill-d">'+
       new Date(f.ts).toLocaleDateString(undefined,{day:'numeric',month:'short'})+
-      (f.full===false?' · partial':'')+
+      (f.full===false?' · partial':'')+(f.home?' · at home':'')+
       (tk?(tk.method==='trip'?' · as entered'
         :tk.method==='odo'?' · from odometer':' · from logged drives'):'')+'</div>'+
-      '<div class="fill-s">'+f.litres.toFixed(1)+' L'+(f.cost?' · €'+f.cost.toFixed(2):'')+
-      (f.cost&&f.litres?' · €'+(f.cost/f.litres).toFixed(3)+'/L':'')+'</div></div>'+
-      '<div class="fill-v">'+(tk?tk.l100.toFixed(1)+'<s>L/100</s>':'<s>baseline</s>')+'</div>'+
+      '<div class="fill-s">'+f.litres.toFixed(1)+' '+U.u+(f.cost?' · €'+f.cost.toFixed(2):'')+
+      (f.cost&&f.litres?' · €'+(f.cost/f.litres).toFixed(3)+'/'+U.pu:'')+'</div></div>'+
+      '<div class="fill-v">'+(tk?tk.l100.toFixed(1)+'<s>'+U.r2+'</s>':'<s>baseline</s>')+'</div>'+
       '<button class="mini" data-delfill="'+car.id+'|'+f.id+'">×</button></div>';
   }).join('');
-  return '<div class="fuel">'+head+rows+
+  return '<div class="fuel">'+head+rows+homeChargeHtml(car)+
     '<div class="row" style="margin-top:10px"><button class="ghost key" data-fill="'+car.id+
-    '">Log a fill-up</button></div>'+
+    '">Log a '+U.fill+'</button></div>'+
     (st&&st.n?'<div class="c-meta" style="margin-top:8px">'+st.litres.toFixed(0)+
-      ' L bought'+(st.spend?', €'+st.spend.toFixed(0)+' spent':'')+
-      ' across '+st.n+' full tank'+(st.n>1?'s':'')+'.'+
+      ' '+U.bought+(st.spend?', €'+st.spend.toFixed(0)+' spent':'')+
+      ' across '+st.n+(isEv(car)?' measured charge'+(st.n>1?'s':''):' full tank'+(st.n>1?'s':''))+'.'+
       (t.some(x=>x.method==='gps')
-        ? ' Tanks measured from logged drives only count kilometres the app recorded — '+
-          'read the trip meter into the fill-up for exact figures.':'')+
+        ? ' Stretches measured from logged drives only count kilometres the app recorded — '+
+          'read the trip meter into the '+U.fill+' for exact figures.':'')+
       '</div>':'')+'</div>';
+}
+/* A company car charged at home is usually paid back per kWh, and the claim
+   wants the kWh and the cost per month. So charges marked as at home are
+   totalled by month, the last three that have any. */
+function homeChargeHtml(car){
+  if(!isEv(car))return '';
+  const m=new Map();
+  (car.fills||[]).filter(f=>f.home).forEach(f=>{
+    const t=new Date(f.ts), k=t.getFullYear()*12+t.getMonth();
+    if(!m.has(k))m.set(k,{kwh:0,cost:0,n:0,ts:f.ts});
+    const o=m.get(k);o.kwh+=f.litres||0;o.cost+=f.cost||0;o.n++;
+  });
+  if(!m.size)return '';
+  const ks=[...m.keys()].sort((a,b)=>b-a).slice(0,3);
+  return '<div class="c-meta" style="margin-top:8px">Charged at home: '+ks.map(k=>{
+    const o=m.get(k);
+    return new Date(o.ts).toLocaleDateString(undefined,{month:'long'})+' <b>'+
+      o.kwh.toFixed(1)+' kWh</b>'+(o.cost?' · €'+o.cost.toFixed(2):'');
+  }).join(' · ')+'</div>';
 }
 
 /* ================================================================

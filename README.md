@@ -465,6 +465,32 @@ Changing the answer re-earns the drive: the age bonus is worked out per drive
 from the car that drove it, so moving a drive between a 1991 car and a new one
 moves its xp with it.
 
+## Electric cars
+
+Tick Electric on a car and a fill-up becomes a charge: kWh where litres were,
+kWh/100 km for consumption, €/kWh for the price. It is measured the same way a
+tank is — what went in at one charge replaced what was used since the last —
+so the kWh are the ones from the charger, its app or the bill, which is what
+you pay for. That includes the charging losses, so it reads a little above the
+car's own screen, and it should.
+
+An electric car is rarely charged to 100 %, so "full" means back to the level
+you usually charge to. A top-up below that is marked partial and carried into
+the next charge, as a partial tank is.
+
+Litres and kWh are never added together. The header, the review and the CSV
+show them side by side, the CO₂ and bathtub comparisons only count litres, and
+the two-car table does not crown a winner on consumption between a petrol car
+and an electric one: cost to move, in € per 100 km, is where they compare.
+
+A charge can be marked as at home, and the car's card totals home charging per
+month in kWh and euros — the figures a claim for home charging asks for.
+
+Cost to move counts only measured stretches whose every charge or fill-up has a
+price. It used to divide all the money ever spent by the measured kilometres,
+which also counted the baseline fill and a top-up not yet measured; on a car
+with three charges that read four times too high.
+
 ## A trip log for the Belastingdienst
 
 A company car on which no bijtelling is paid has to prove that no more than
