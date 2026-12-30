@@ -1,6 +1,6 @@
 /* shown in the Garage, so which code a phone is actually running is checkable
    rather than guessable */
-const BUILD='2026-12-30 · long forms scroll, Save always in view · assets v55';
+const BUILD='2026-12-30 · forms fit above the keyboard · assets v56';
 
 /* ============ storage ============ */
 const K_DRV='odo.drives.v1', K_CAR='odo.cars.v1', K_SET='odo.settings.v1';
@@ -7109,6 +7109,16 @@ function openForm(spec){
   const first=$('fm_'+spec.fields[0].k);
   if(first&&first.type!=='checkbox')setTimeout(()=>{try{first.focus()}catch(e){}},60);
   if(resumed)toast('Picking up where you left off.');
+}
+/* Android lays the keyboard over the page, so a form as tall as the screen
+   hides its own Save under it. The visible height is measured and the form
+   kept inside it, and the field being typed in is scrolled into view. */
+if(window.visualViewport){
+  const vv=()=>document.documentElement.style.setProperty('--vvh',Math.round(visualViewport.height)+'px');
+  visualViewport.addEventListener('resize',()=>{vv();
+    const a=document.activeElement;
+    if(a&&a.closest&&a.closest('#fmBody'))setTimeout(()=>{try{a.scrollIntoView({block:'nearest'})}catch(e){}},60)});
+  vv();
 }
 function closeForm(keep){
   if(formSpec&&!keep)clearDraft(formSpec.id);

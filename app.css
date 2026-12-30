@@ -825,6 +825,9 @@ button:disabled{opacity:.5;cursor:default}
   max-height:calc(100vh - 32px - env(safe-area-inset-top) - env(safe-area-inset-bottom))}
 @supports (height:100dvh){.fm-inner{
   max-height:calc(100dvh - 32px - env(safe-area-inset-top) - env(safe-area-inset-bottom))}}
+/* the part of the screen the keyboard leaves, measured by the page itself,
+   for a browser that lays the keyboard over the page instead of making room */
+.fm-inner{max-height:calc(var(--vvh,100dvh) - 32px - env(safe-area-inset-top) - env(safe-area-inset-bottom))}
 .fm-inner .sheet-head,.fm-inner .sheet-foot{flex:none}
 .fm-inner #fmBody{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;
   padding:14px 16px 16px}
