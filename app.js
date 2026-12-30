@@ -1,6 +1,6 @@
 /* shown in the Garage, so which code a phone is actually running is checkable
    rather than guessable */
-const BUILD='2026-12-30 · forms fit above the keyboard · assets v56';
+const BUILD='2026-12-30 · a year before the Verklaring is not flagged · assets v57';
 
 /* ============ storage ============ */
 const K_DRV='odo.drives.v1', K_CAR='odo.cars.v1', K_SET='odo.settings.v1';
@@ -2580,11 +2580,15 @@ function tripSheetHtml(d){
   if(!tripCar(d))return '';
   const r=tripRow(d)||{};
   const rd=x=>x==null?'–':Math.round(x).toLocaleString();
-  const chk=r.gap?'<div class="tl-warn">'+Math.round(Math.abs(r.gap))+' km '+
+  const na=privateCap(tripCar(d),new Date(d.start).getFullYear()).na;
+  const chk0=r.gap?'<div class="tl-warn">'+Math.round(Math.abs(r.gap))+' km '+
       (r.gap>0?'between the last trip’s end and this one’s start — a trip not recorded?'
               :'backwards from the last trip’s end — a typo in one of the two?')+'</div>'
     :r.off?'<div class="tl-warn">The dash says '+Math.round(r.dist)+' km, the GPS '+
       r.gps.toFixed(1)+'. A trip not recorded, or a typo?</div>':'';
+  /* before the Verklaring it is said, not flagged */
+  const chk=na&&chk0?chk0.replace('class="tl-warn"','class="c-meta tl-calm"')
+    .replace('</div>',' Fine — this is before your Verklaring started.</div>'):chk0;
   return '<div class="cp-t tl-h">Trip log</div>'+
     '<div class="cp-row">'+KINDS.map(k=>
       '<button class="cp'+(normKind(d.kind)===k[0]?' on':'')+'" data-kind="'+k[0]+'">'+k[1]+'</button>').join('')+
@@ -2607,7 +2611,7 @@ function tripSheetHtml(d){
       return '<div class="tl-pl"><span>Save as a place</span>'+
         (pp.a?'':'<button class="mini" data-savepl="0">Start</button>')+
         (pp.b?'':'<button class="mini" data-savepl="1">End</button>')+'</div>'})()+
-    (missedTrip(d,r)?'<div class="row"><button class="ghost key" id="tlMiss">Add the missed trip</button></div>':'')+
+    (!na&&missedTrip(d,r)?'<div class="row"><button class="ghost key" id="tlMiss">Add the missed trip</button></div>':'')+
     '<div class="row"><button class="ghost" id="tlEdit">Edit trip details</button>'+
     ((!d.from||!d.to)?'<button class="ghost" id="tlLook">Look up addresses</button>':'')+
     '</div>';
@@ -2702,13 +2706,22 @@ function tripCardHtml(c){
       Math.round(cap.part*365)+' of 365 days, from '+D(cap.from)+'.':'')+
     '<br>'+Math.round(y.work)+' km work'+(y.detour>0.5?' · '+Math.round(y.detour)+
       ' km of private detours, counted as private':''))+
-    (y.none>0.5?'<br><b class="tl-over">'+Math.round(y.none)+' km not marked</b> — '+
+    /* in a year before the Verklaring the log proves nothing anyone asks
+       for, so what is not in order there is said once, quietly, and not
+       flagged as something to fix */
+    (cap.na?((y.none>0.5||y.checks||tl.tail)?'<br>'+[y.checks?y.checks+' reading'+(y.checks>1?'s':'')+
+        ' that do'+(y.checks>1?'':'es')+' not join up':'',y.none>0.5?Math.round(y.none)+' km not marked':'',
+        tl.tail?Math.round(Math.abs(tl.tail))+' km off the odometer you typed':''].filter(Boolean).join(', ')+
+        ' — fine this year, nothing counts until '+D(declFrom(c))+'.':'')+
+      (declFrom(c)-Date.now()<45*864e5?'<br>From '+D(declFrom(c))+' it counts: on the first drive, '+
+        'type the dash reading when Odo asks at the start.':'')
+    :(y.none>0.5?'<br><b class="tl-over">'+Math.round(y.none)+' km not marked</b> — '+
       'an unmarked trip would be taken as private':'')+
     (y.checks?'<br><b class="tl-over">'+y.checks+' reading'+(y.checks>1?'s':'')+
-      ' to check</b> — open the trip log':'')+
+      ' to check</b> — open the trip log':''))+
     (!c.plate||!c.make?'<br>Add the make and plate under Edit — the log needs them.':'')+
     (!declFrom(c)?'<br>Set <b>No bijtelling from</b> under Edit to the day your Verklaring starts.':'')+
-    (tl.tail>0?'<br><b class="tl-over">'+Math.round(tl.tail)+' km</b> between the last trip and the '+
+    (cap.na?'':tl.tail>0?'<br><b class="tl-over">'+Math.round(tl.tail)+' km</b> between the last trip and the '+
       'odometer you typed — a trip not recorded? Add it below.'
      :tl.tail<0?'<br><b class="tl-over">The odometer you typed is '+Math.round(-tl.tail)+
       ' km below the last trip</b> — a typo somewhere?':'')+
@@ -3093,7 +3106,10 @@ function yearCheck(c,Y,rows){
   const es=n(r=>r.est);
   out.push(es?{ok:0,soft:1,t:es+' '+pl(es,'trip has','trips have')+' a reading worked out rather than read off the dash',act:'f:est'}
     :{ok:1,t:'Every reading was read off the dash'});
-  if(Y===new Date().getFullYear()){
+  /* a year before the Verklaring: bijtelling was paid, so nothing in its log
+     has to hold up — the items stay visible, but as information */
+  if(cap.na)out.forEach(x=>{if(!x.ok&&x.act&&x.act.startsWith('f:')){x.soft=1;x.t+=' (fine this year)'}});
+  if(Y===new Date().getFullYear()&&!cap.na){
     const tl=tripLog(c).tail;
     if(tl)out.push({ok:0,t:'The odometer you typed is '+Math.round(Math.abs(tl))+' km '+
       (tl>0?'ahead of':'behind')+' the last trip',act:'add'});
