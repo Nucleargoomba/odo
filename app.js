@@ -1,6 +1,6 @@
 /* shown in the Garage, so which code a phone is actually running is checkable
    rather than guessable */
-const BUILD='2026-12-30 · the odometer at the start of a trip · assets v51';
+const BUILD='2026-12-30 · work and private, detour km, the date the car came · assets v52';
 
 /* ============ storage ============ */
 const K_DRV='odo.drives.v1', K_CAR='odo.cars.v1', K_SET='odo.settings.v1';
@@ -2283,8 +2283,13 @@ function renderShCar(id){
    the end of the one before. When the two do not join up — a trip the app did
    not record, or a typo — the gap is shown rather than smoothed over, because
    a gap in a trip log is precisely what would be counted as private. */
-const KINDS=[['commute','Commute','Woon-werk'],['work','Business','Zakelijk'],
-             ['private','Private','Privé']];
+/* The Belastingdienst asks one thing per trip: zakelijk or privé. Commuting
+   is zakelijk ("Woon-werkverkeer is een zakelijke rit"), and neither the
+   purpose nor who was visited is asked for — the arrival address is the
+   record of that. So there are two kinds. Trips marked Commute by an earlier
+   build read as Work. */
+const KINDS=[['work','Work','Zakelijk'],['private','Private','Privé']];
+function normKind(k){return k==='commute'?'work':(k||null)}
 const PRIVATE_CAP=500;
 /* The 500 is for a whole year. For a car you have for part of one — the year
    you get it, the year you hand it back — it shrinks with the days you had
@@ -2293,12 +2298,13 @@ const PRIVATE_CAP=500;
 function privateCap(c,yr){
   const y=yr||new Date().getFullYear();
   const a=new Date(y,0,1).getTime(), b=new Date(y+1,0,1).getTime();
-  const from=Math.max(a,c.logFrom?new Date(new Date(c.logFrom).setHours(0,0,0,0)).getTime():a);
+  const since=c.since||c.logFrom;
+  const from=Math.max(a,since?new Date(new Date(since).setHours(0,0,0,0)).getTime():a);
   const to=Math.min(b,c.retired||b);
   const part=Math.max(0,Math.min(1,Math.round((to-from)/864e5)/Math.round((b-a)/864e5)));
   return {km:PRIVATE_CAP*part,part};
 }
-function kindLabel(k,nl){const x=KINDS.find(y=>y[0]===k);return x?x[nl?2:1]:''}
+function kindLabel(k,nl){const x=KINDS.find(y=>y[0]===normKind(k));return x?x[nl?2:1]:''}
 /* the log starts the day it is switched on: drives from before then were
    never meant to be in it, and counting them would show months of trips as
    unmarked */
@@ -2313,7 +2319,8 @@ function tripCar(d){const c=carOf(d);return c&&c.log&&inLog(c,d)?c:null}
 function handTrips(c){
   return (c.trips||[]).map(t=>({manual:true,t,id:t.id,carId:c.id,start:t.start,
     dur:t.end>t.start?(t.end-t.start)/1000:0,dist:(t.km||0)*1000,
-    odoA:t.odoA,odoB:t.odoB,from:t.from,to:t.to,kind:t.kind||null,route:t.route}));
+    odoA:t.odoA,odoB:t.odoB,from:t.from,to:t.to,kind:normKind(t.kind),route:t.route,
+    detour:t.detour||null}));
 }
 function tripLog(c){
   const ds=drives.filter(d=>d.carId===c.id&&inLog(c,d)).concat(handTrips(c).filter(d=>inLog(c,d)))
@@ -2358,7 +2365,7 @@ function tripLog(c){
   };
   ds.forEach(d=>{
     const gps=km(d.dist);
-    const r={d,gps,a:null,b:null,aEst:true,bEst:true,gap:0,off:0,fit:false,kind:d.kind||null};
+    const r={d,gps,a:null,b:null,aEst:true,bEst:true,gap:0,off:0,fit:false,kind:normKind(d.kind)};
     if(anc&&anc.ts<d.start){r.gap=settle(anc.km);anc=null}
     if(d.odoA!=null){const g=settle(d.odoA);if(g)r.gap=g}
     r.a=cur;r.aEst=!curReal;
@@ -2388,10 +2395,12 @@ function tripRow(d){
 }
 function tripYear(c,yr){
   const y=yr||new Date().getFullYear();
-  const out={commute:0,work:0,private:0,none:0,checks:0,n:0};
+  const out={work:0,private:0,detour:0,none:0,checks:0,n:0};
   tripLog(c).forEach(r=>{
     if(new Date(r.d.start).getFullYear()!==y)return;
-    out[r.kind||'none']+=r.dist;out.n++;
+    /* private km on a work trip — a detour for a private stop — are private */
+    const dt=r.kind==='work'?Math.min(Math.max(r.d.detour||0,0),Math.max(r.dist,0)):0;
+    out[r.kind||'none']+=r.dist-dt;out.private+=dt;out.detour+=dt;out.n++;
     if(r.gap||r.off)out.checks++;
   });
   return out;
@@ -2410,7 +2419,7 @@ function guessKind(d){
       const a=x.pts[0],b=x.pts[x.pts.length-1];
       return (near(a,A)&&near(b,B))||(near(a,B)&&near(b,A));
     });
-  return prev?prev.kind:null;
+  return prev?normKind(prev.kind):null;
 }
 
 /* the second half of the after-drive popup, for a car that keeps a log */
@@ -2418,7 +2427,7 @@ function askTrip(d){
   const c=tripCar(d), box=$('carAsk');
   if(!c||!box)return Promise.resolve();
   const r=tripRow(d);
-  let kind=d.kind||guessKind(d);
+  let kind=normKind(d.kind)||guessKind(d);
   box.querySelector('.ca-t').textContent='Trip log';
   $('caSub').textContent=(c.plate||c.name)+(d.odoA!=null?' · from '+d.odoA.toLocaleString():'')+
     ' · '+km(d.dist).toFixed(1)+' km by GPS';
@@ -2509,7 +2518,7 @@ function tripSheetHtml(d){
       r.gps.toFixed(1)+'. A trip not recorded, or a typo?</div>':'';
   return '<div class="cp-t tl-h">Trip log</div>'+
     '<div class="cp-row">'+KINDS.map(k=>
-      '<button class="cp'+(d.kind===k[0]?' on':'')+'" data-kind="'+k[0]+'">'+k[1]+'</button>').join('')+
+      '<button class="cp'+(normKind(d.kind)===k[0]?' on':'')+'" data-kind="'+k[0]+'">'+k[1]+'</button>').join('')+
     '</div>'+
     '<div class="tl-rows">'+
       '<div><span>Odometer</span><b>'+rd(r.a)+' → '+rd(r.b)+'</b></div>'+
@@ -2519,6 +2528,7 @@ function tripSheetHtml(d){
       '<div><span>From</span><b>'+(d.from?esc(d.from):'–')+'</b></div>'+
       '<div><span>To</span><b>'+(d.to?esc(d.to):'–')+'</b></div>'+
       (d.route?'<div><span>Route</span><b>'+esc(d.route)+'</b></div>':'')+
+      (d.detour?'<div><span>Private detour</span><b>'+d.detour+' km</b></div>':'')+
     '</div>'+chk+
     (missedTrip(d,r)?'<div class="row"><button class="ghost key" id="tlMiss">Add the missed trip</button></div>':'')+
     '<div class="row"><button class="ghost" id="tlEdit">Edit trip details</button>'+
@@ -2528,7 +2538,7 @@ function tripSheetHtml(d){
 function wireTripSheet(d,id){
   const box=$('shCar');if(!tripCar(d))return;
   box.querySelectorAll('[data-kind]').forEach(b=>b.onclick=()=>{
-    d.kind=d.kind===b.dataset.kind?null:b.dataset.kind;
+    d.kind=normKind(d.kind)===b.dataset.kind?null:b.dataset.kind;
     box.querySelectorAll('[data-kind]').forEach(x=>x.classList.toggle('on',x.dataset.kind===d.kind));
     afterPaint(()=>{saveV2(K_DRV,drives);renderShCar(id)});
   });
@@ -2555,7 +2565,9 @@ function editTrip(d){
       {k:'from',label:'From',type:'text',value:d.from||'',wide:true},
       {k:'to',label:'To',type:'text',value:d.to||'',wide:true},
       {k:'route',label:'Route, if not the usual one',type:'text',value:d.route||'',wide:true,
-       hint:'also any private detour on a business trip, with its km'}
+       hint:'say why, e.g. roadworks'},
+      {k:'detour',label:'Private detour, km',type:'number',value:d.detour||'',
+       hint:'on a work trip, the extra km for a private stop — they count as private'}
     ],
     onSave:async v=>{
       const num=x=>{const t=String(x==null?'':x).trim();if(t==='')return null;
@@ -2567,6 +2579,9 @@ function editTrip(d){
       d.from=String(v.from||'').trim().slice(0,120)||null;
       d.to=String(v.to||'').trim().slice(0,120)||null;
       d.route=String(v.route||'').trim().slice(0,200)||null;
+      const dt=num(v.detour);
+      if(Number.isNaN(dt))return 'The detour is a number of km.';
+      d.detour=dt||null;
       await saveV2(K_DRV,drives);
       renderShCar(d.id);render();
       toast('Trip saved.');
@@ -2587,7 +2602,8 @@ function tripCardHtml(c){
         :' · <b class="tl-over">'+Math.round(-left)+' over</b>')+
     (cap.part<1?'<br>The 500 shrinks with the part of the year you have the car: '+
       Math.round(cap.part*365)+' of 365 days this year.':'')+
-    '<br>'+Math.round(y.commute)+' km commuting · '+Math.round(y.work)+' km business'+
+    '<br>'+Math.round(y.work)+' km work'+(y.detour>0.5?' · '+Math.round(y.detour)+
+      ' km of private detours, counted as private':'')+
     (y.none>0.5?'<br><b class="tl-over">'+Math.round(y.none)+' km not marked</b> — '+
       'an unmarked trip would be taken as private':'')+
     (y.checks?'<br><b class="tl-over">'+y.checks+' reading'+(y.checks>1?'s':'')+
@@ -2663,9 +2679,12 @@ function handTripForm(cid,tid,pre){
       {k:'end',label:'Arrived at',type:'time',value:t&&t.end?hhmm(t.end):'',hint:'optional'},
       {k:'from',label:'From',type:'text',value:v('from'),wide:true},
       {k:'to',label:'To',type:'text',value:v('to'),wide:true},
-      {k:'kind',label:'Kind of trip',type:'pick',value:t?t.kind||'':'',
+      {k:'kind',label:'Kind of trip',type:'pick',value:t?normKind(t.kind)||'':'',
        options:KINDS.map(k=>[k[0],k[1]])},
-      {k:'route',label:'Route, if not the usual one',type:'text',value:v('route'),wide:true}
+      {k:'route',label:'Route, if not the usual one',type:'text',value:v('route'),wide:true,
+       hint:'say why, e.g. roadworks'},
+      {k:'detour',label:'Private detour, km',type:'number',value:v('detour'),
+       hint:'on a work trip, the extra km for a private stop — they count as private'}
     ],
     onSave:async f=>{
       if(!f.date||!f.time)return 'When did it start? That decides where it goes in the log.';
@@ -2686,7 +2705,7 @@ function handTripForm(cid,tid,pre){
       const num=x=>{const s=String(x==null?'':x).trim();if(s==='')return null;
         const n=Number(s);return n>0?n:NaN};
       const a=num(f.a),b=num(f.b),k=num(f.kmv);
-      if([a,b,k].some(Number.isNaN))return 'A reading or a distance is a positive number of km.';
+      if([a,b,k,num(f.detour)].some(Number.isNaN))return 'A reading or a distance is a positive number of km.';
       if(b==null&&k==null)return 'Give the reading at the end, or how many km it was.';
       if(a!=null&&b!=null&&b<a)return 'The end reading is lower than the start.';
       const rec={id:t?t.id:'h'+Date.now()+Math.random().toString(36).slice(2,6),start,end,
@@ -2695,6 +2714,7 @@ function handTripForm(cid,tid,pre){
         from:String(f.from||'').trim().slice(0,120)||null,
         to:String(f.to||'').trim().slice(0,120)||null,
         route:String(f.route||'').trim().slice(0,200)||null,
+        detour:num(f.detour)>0?Math.round(num(f.detour)*10)/10:null,
         kind:f.kind||null};
       const keep=(c.trips||[]).slice();
       c.trips=keep.filter(x=>x!==t).concat(rec);
@@ -2737,27 +2757,28 @@ async function exportTripLog(cid){
   const dec=x=>x.toFixed(1).replace('.',',');
   const lines=[];
   lines.push(['Rittenregistratie',c.make||c.name,c.plate||''].map(q).join(';'));
-  lines.push(['Periode',dd(c.logFrom||rows[0].d.start),
+  lines.push(['Periode',dd(c.since||c.logFrom||rows[0].d.start),
     c.retired?dd(c.retired):'in gebruik'].map(q).join(';'));
   lines.push('');
   lines.push(['Datum','Vertrek','Aankomst','Beginstand','Eindstand','Km','Vertrekadres',
-    'Aankomstadres','Soort rit','Route / omrijden','Bron','GPS km','Controle'].join(';'));
+    'Aankomstadres','Soort rit','Afwijkende route','Privé-omrijkilometers','Bron','GPS km',
+    'Controle'].join(';'));
   rows.forEach(r=>{
     const d=r.d, end=d.manual?d.t.end:d.start+(spanOf(d)||d.dur)*1000;
     lines.push([dd(d.start),hm(d.start),end?hm(end):'',nr(r.a),nr(r.b),
       r.est?dec(r.dist):nr(r.dist),d.from||'',d.to||'',kindLabel(r.kind,true)||'niet ingedeeld',
-      d.route||'',d.manual?(r.bEst?'handmatig, km opgegeven':'handmatig, kilometerteller')
+      d.route||'',r.kind==='work'&&d.detour?nr(d.detour):'',d.manual?(r.bEst?'handmatig, km opgegeven':'handmatig, kilometerteller')
         :!r.est?'kilometerteller':r.fit?'GPS, passend op tellerstanden':r.aEst&&r.bEst?'GPS'
         :r.aEst?'teller, begin geschat':'teller, eind geschat',d.manual?'':dec(r.gps),
       r.gap?(r.gap>0?nr(r.gap)+' km tussen vorige rit en deze':'stand lager dan vorige rit')
         :r.off?'teller en GPS wijken '+nr(Math.abs(r.off))+' km af':''].map(q).join(';'));
   });
   lines.push('');
-  lines.push(['Jaar','Woon-werk km','Zakelijk km','Privé km','Niet ingedeeld km',
-    'Toegestaan privé km'].join(';'));
+  lines.push(['Jaar','Zakelijk km (incl. woon-werk)','Privé km (incl. omrijden)',
+    'Niet ingedeeld km','Toegestaan privé km'].join(';'));
   [...new Set(rows.map(r=>new Date(r.d.start).getFullYear()))].forEach(y=>{
     const t=tripYear(c,y);
-    lines.push([y,nr(t.commute),nr(t.work),nr(t.private),nr(t.none),
+    lines.push([y,nr(t.work),nr(t.private),nr(t.none),
       dec(privateCap(c,y).km)].join(';'));
   });
   dl('rittenregistratie-'+(c.plate||c.name).replace(/[^\w-]+/g,'')+'-'+
@@ -6520,7 +6541,10 @@ function editCar(id){
       {k:'plate',label:'Plate',type:'text',value:c&&c.plate?c.plate:'',
        hint:'for the trip log'},
       {k:'log',label:'Keep a trip log (rittenregistratie)',type:'check',
-       value:!!(c&&c.log),wide:true}
+       value:!!(c&&c.log),wide:true},
+      {k:'since',label:'Had the car since',type:'date',
+       value:c&&(c.since||c.logFrom)?ymd(c.since||c.logFrom):'',
+       hint:'for the trip log: the day it was made available to you'}
     ],
     onSave:async v=>{
       const name=String(v.name||'').trim();
@@ -6540,6 +6564,8 @@ function editCar(id){
         make:String(v.make||'').trim().slice(0,40)||null,
         plate:String(v.plate||'').trim().toUpperCase().slice(0,12)||null,
         log:!!v.log,
+        since:v.since&&new Date(v.since+'T00:00').getTime()>0?new Date(v.since+'T00:00').getTime()
+          :(c&&c.since)||null,
         logFrom:v.log?((c&&c.logFrom)||Date.now()):((c&&c.logFrom)||null),
         services:c?c.services||[]:[],
         /* Object.assign below writes every key of rec over the car, so a flag

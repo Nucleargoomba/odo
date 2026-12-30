@@ -548,12 +548,24 @@ added by hand sits in the log and adds its km to the car's odometer and to the
 fuel figures, but it has no GPS track, so it earns no xp and draws nothing on
 the map. The export marks it as handmatig.
 
-Commute, business or private is one tap, and for a trip between the same two
-places as an earlier one, either way round, the earlier answer is offered.
+Work or private is one tap. Those are the only two kinds, because that is
+all the Belastingdienst asks per trip: commuting is a work trip, and neither
+the purpose nor who was visited is asked for, as the arrival address is the
+record of that. Trips marked Commute by an earlier build count as work. For a
+trip between the same two places as an earlier one, either way round, the
+earlier answer is offered.
 Anywhere new is not guessed: a wrong default there would file a private trip
 as business. Addresses are looked up from where the GPS saw the trip start
 and end, which is a house or two out once the car is rolling, and can be
 corrected in the drive's sheet along with the readings and the route.
+
+A private stop on a work trip, the detour to the crèche in the
+Belastingdienst's own example, goes in as private detour km on that trip.
+Those km are moved from work to private in the tally and get their own
+column in the export. The route is only needed when it was not the usual
+one, with the reason. The car's form has the date it was made available to
+you, which is the start of the period in the export and of the part-year
+allowance.
 
 The 500 is for a whole year: for a car you have part of a year, the year it
 comes or goes, it shrinks with the days you had it, so a car that arrives on
