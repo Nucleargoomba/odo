@@ -517,6 +517,13 @@ number: the reading on the dash now, when you are standing next to it. The
 start of a trip is the end of the one before. Leave it blank and the trip
 falls back to the GPS distance, and the export says so per row.
 
+Pressing Start with a trip-log car active also asks for the reading before
+you set off. Recording starts behind the popup, so the GPS never waits on the
+keyboard, and a number typed but not saved is still taken when you press
+Stop. A start read off the dash catches a trip the app never saw on the day
+it happened, not at the next reading. Skip it and the start follows on from
+the trip before, as it always did.
+
 Every reading on the dash is the truth, wherever it was typed: the odometer
 when the car was added, the one after a drive, a start or end in a trip's
 details, or Odometer now under Edit. The GPS only fills in between readings.

@@ -1,6 +1,6 @@
 /* shown in the Garage, so which code a phone is actually running is checkable
    rather than guessable */
-const BUILD='2026-12-29 · the 500 private km pro rata for part of a year · assets v50';
+const BUILD='2026-12-30 · the odometer at the start of a trip · assets v51';
 
 /* ============ storage ============ */
 const K_DRV='odo.drives.v1', K_CAR='odo.cars.v1', K_SET='odo.settings.v1';
@@ -1759,7 +1759,43 @@ async function start(){
     $('lvTime').textContent=hms(driveSecs(now));
     if(rec.lastAcc&&now-rec.lastAcc>6000)$('lvSpeed').textContent='0';
   },500);
+  askStartOdo();
   try{if('wakeLock' in navigator)wake=await navigator.wakeLock.request('screen')}catch(e){}
+}
+/* The reading before setting off, for a car that keeps a trip log. The
+   Belastingdienst wants a start and an end per trip, and the start read off
+   the dash beats one carried over from the last trip: it catches a trip the
+   app never saw on the day, not at the next reading. Recording has already
+   begun behind the popup — the GPS does not wait on a keyboard — and the
+   number is put on the drive when it is saved. */
+let startAsk=null;
+function askStartOdo(){
+  const c=cars.find(x=>x.id===settings.activeCar), box=$('carAsk');
+  if(!c||!c.log||c.retired||!rec||!box)return;
+  const guess=Math.round(carKm(c));
+  $('caKick').textContent='Recording';
+  box.querySelector('.ca-t').textContent='Odometer at the start';
+  $('caSub').textContent=(c.plate||c.name)+' · the reading on the dash before you go';
+  $('caList').innerHTML='<div class="fm-grid"><label class="fm-wide">Odometer now'+
+    '<input id="caOdo0" type="number" inputmode="numeric" step="1"'+
+    (guess>0?' placeholder="about '+guess+'"':'')+'>'+
+    '<s>blank follows on from the last trip</s></label></div>'+
+    '<button class="ghost key" id="caDone">Save</button>'+
+    '<button class="ghost" id="caSkip">Skip</button>';
+  box.classList.add('on');
+  const close=()=>{box.classList.remove('on');resetAsk();startAsk=null};
+  const read=()=>{const v=($('caOdo0')||{}).value;const t=String(v==null?'':v).trim();
+    if(t==='')return null;const n=Math.round(Number(t));return n>0?n:NaN};
+  startAsk={take:()=>{const n=read();if(rec&&n>0)rec.odoA=n;close()}};
+  $('caDone').onclick=()=>{
+    const n=read();
+    if(Number.isNaN(n))return toast('That reading does not look like a number.');
+    if(rec&&n)rec.odoA=n;
+    close();
+    if(n)toast('Start '+n.toLocaleString()+' km · drive safe.');
+  };
+  $('caSkip').onclick=close;
+  setTimeout(()=>{const i=$('caOdo0');if(i)try{i.focus()}catch(e){}},60);
 }
 /* ---------- the drive clock ----------
    Three things are kept apart. `span` is wall clock from the moment the car
@@ -1925,6 +1961,7 @@ async function stop(){
   {const st=$('lvState');if(st){st.className='lv-state';st.textContent=''}}
   $('hint').textContent='Keep this screen visible while you drive — a background tab stops receiving GPS.';
   const endT=Date.now();
+  if(startAsk)startAsk.take();       // typed but never saved still counts
   if(rec.phase==='arm'){rec=null;return toast('Never moved — nothing recorded.')}
   if(rec.holdFrom){rec.excl+=(endT-rec.holdFrom)/1000;rec.holdFrom=0}
   const span=(endT-rec.start)/1000;
@@ -1942,6 +1979,7 @@ async function stop(){
     gainClean:cleanGain(rec.pts),
     accel:accelOf({pts:rec.pts}),
     carId:settings.activeCar||null};
+  if(rec.odoA>0)d.odoA=rec.odoA;
   rec=null;
   if(d.dist<150||d.pts.length<3)return toast('Too short to save — nothing recorded.');
   const known=coverage().cells;
@@ -2382,7 +2420,8 @@ function askTrip(d){
   const r=tripRow(d);
   let kind=d.kind||guessKind(d);
   box.querySelector('.ca-t').textContent='Trip log';
-  $('caSub').textContent=(c.plate||c.name)+' · '+km(d.dist).toFixed(1)+' km by GPS';
+  $('caSub').textContent=(c.plate||c.name)+(d.odoA!=null?' · from '+d.odoA.toLocaleString():'')+
+    ' · '+km(d.dist).toFixed(1)+' km by GPS';
   const paint=()=>{$('caList').innerHTML=
     '<div class="fm-grid"><label class="fm-wide">Odometer now'+
     '<input id="caOdo" type="number" inputmode="numeric" step="1" placeholder="'+
