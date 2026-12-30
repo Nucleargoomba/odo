@@ -1,7 +1,8 @@
 # ODO
 
 A private drive logger. All data stays on your phone; nothing is sent anywhere except
-optional weather lookups (Open-Meteo) and optional place-name lookups (Nominatim).
+optional weather lookups (Open-Meteo), optional place-name lookups (Nominatim), and, if
+you set them up, backups to a script in your own Google account that emails them to you.
 
 ## Deploying
 
@@ -583,6 +584,62 @@ checking. The export is a CSV in Dutch, separated by semicolons so Dutch Excel
 opens it, with a total per year. It is a self-kept log, not a certified
 system: the Belastingdienst accepts one that meets the requirements, but only
 a Keurmerk RitRegistratieSystemen system is presumed correct.
+
+The 500 only runs while a Verklaring geen privégebruik does. The car's form
+has the day it starts ("No bijtelling from"); a year wholly before it has no
+limit at all, because bijtelling was paid, rather than a limit of 4 km that
+reads as blown. Only private km from that day count against the allowance.
+Two weeks in, the card also shows where the pace so far ends the year, and a
+warning comes once each at 60, 80 and 90 % and at the limit, and once a month
+while the pace points past it.
+
+**Trip log** on the car's card opens the whole log as one screen, per year:
+work, private against the allowance, the forecast, and a check of what the
+Belastingdienst looks for. That means the car's details, every trip marked,
+the readings joining up, both addresses, readings worked out rather than read
+off the dash, the allowance and the last backup. Each item that is not in
+order filters the list to the trips concerned; a trip opens its drive (or its
+form, for one added by hand). The CSV can be had for one year or for all.
+
+Each trip keeps when its details were first entered and, after the first ten
+minutes, every change with what it said before. A self-kept log is believed
+because it was written at the time and not redone later, and this shows it.
+Both are in the export, as Ingevoerd op and Wijzigingen.
+
+Places are saved under the Garage, or from a drive's start or end: a name, a
+kind (home, work, customer, other) and the address as the log needs it. A
+trip that starts or ends within PLACE_R of one gets that name and address
+instead of a reverse-geocoded guess. A trip to or from a work or customer
+place is offered as Work after the drive, unless an earlier trip on the same
+route says otherwise, and a customer's name is filled into the note. It is
+an offer: nothing is logged until Save.
+
+## Backups, and by email
+
+Everything lives on the phone, and a trip log has to be kept for five years
+after the year it covers. So the Garage shows when the last backup was, the
+trip-log card and the year check flag one older than 30 days, and Odo says
+so once a day.
+
+A web page cannot send email and Odo has no server. Instead, a few lines of
+Google Apps Script run in your own Google account as a web app: Odo posts the
+backup to it and it mails the backup to that same account with MailApp. The
+script is shown in the Garage with a random key in it, which Odo sends with
+each backup, so the script's URL alone is no use to anyone else. Each email
+holds the whole backup gzipped (Import backup reads .json.gz) and the trip log
+CSV of every car that keeps one. It goes daily, weekly or monthly, only when
+the drives or cars have changed since the last one, and only while Odo is open:
+on opening, after a drive, on coming back to it. After a failure it waits six
+hours before trying again, and the error is shown.
+
+## Starting a drive from outside the app
+
+`./?go=1` starts recording with the active car and `./?go=<car id>` with that
+car; the address bar is cleaned straight after, so a reload does not start
+another. The manifest's shortcut (long-press the icon) opens the first. The
+Garage copies the second per car, for an NFC sticker on the dashboard: Android
+opens an installed web app's own links in the app. A service-worker update no
+longer reloads the page during a recording, which would have ended it.
 
 ## A car you have a history with
 

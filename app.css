@@ -864,3 +864,49 @@ button:disabled{opacity:.5;cursor:default}
 .fm-grid input[type=date],.fm-grid input[type=time]{min-width:0;width:100%;color-scheme:dark}
 .ca-note{margin:-4px 0 14px}
 .ca-addnote{display:block;margin:-6px 0 14px}
+
+/* ---------- the trip log screen ---------- */
+.ts-yr{margin:12px 16px 0}
+#tsBody .sheet-stats{margin-top:12px}
+.ts-chk{padding:14px 16px 4px}
+.ts-ci{display:flex;gap:10px;align-items:flex-start;width:100%;text-align:left;background:none;
+  border:0;border-top:1px solid var(--line);padding:9px 0;font-size:12.5px;color:var(--chalk)}
+.ts-ci i{flex:none;width:18px;height:18px;border-radius:50%;display:flex;align-items:center;
+  justify-content:center;font-style:normal;font-size:11px;font-weight:700;margin-top:-1px}
+.ts-ci.ok i{background:rgba(143,191,107,.18);color:#8FBF6B}
+.ts-ci.bad i{background:rgba(210,64,42,.2);color:#E7907F}
+.ts-ci.soft i{background:rgba(232,163,61,.16);color:var(--amber)}
+.ts-ci.bad span{color:#E7907F}
+button.ts-ci span::after{content:' ›';color:var(--slate)}
+.ts-f{display:flex;flex-wrap:wrap;gap:6px;padding:10px 16px 6px;scroll-margin-top:10px}
+.ts-f .mini{flex:none}
+.ts-f .mini.on{border-color:var(--amber);color:var(--amber)}
+.ts-list{padding:0 16px 6px}
+.ts-m{font-family:'IBM Plex Mono',monospace;font-size:9.5px;letter-spacing:.14em;text-transform:uppercase;
+  color:var(--slate);padding:14px 0 6px}
+.ts-row{display:grid;grid-template-columns:62px 1fr auto;gap:10px;align-items:start;width:100%;
+  text-align:left;background:none;border:0;border-top:1px solid var(--line);padding:9px 0;
+  color:var(--chalk);font-size:13px;touch-action:manipulation}
+.ts-row:active{background:rgba(232,163,61,.06)}
+.ts-row s{display:block;text-decoration:none;font-family:'IBM Plex Mono',monospace;font-size:10px;
+  color:var(--slate);margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ts-w{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ts-k{text-align:right;white-space:nowrap}
+.ts-k s.work{color:var(--amber)}
+.ts-k s.none{color:#E7907F}
+.ts-row.flag .ts-k s{color:#E7907F}
+.ts-list .ghost{width:100%;margin-top:8px}
+.ts-act{padding:10px 16px 16px}
+.tl-pl{display:flex;align-items:center;gap:8px;margin:8px 0 2px;font-family:'IBM Plex Mono',monospace;
+  font-size:9.5px;letter-spacing:.14em;text-transform:uppercase;color:var(--slate)}
+.tl-pl span{flex:1}
+.tl-hand s{text-decoration:none;color:var(--slate)}
+
+/* ---------- backups ---------- */
+.bk-set{margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}
+.bk-steps{margin:10px 0 12px;padding-left:20px;font-size:12.5px;line-height:1.5}
+.bk-steps li{margin-bottom:10px}
+.bk-steps textarea,.bk-steps input{display:block;width:100%;box-sizing:border-box;margin:8px 0 6px;
+  background:#0A0906;color:var(--chalk);border:1px solid var(--line-2);border-radius:8px;padding:8px 10px;
+  font-family:'IBM Plex Mono',monospace;font-size:11px}
+.bk-steps textarea{resize:vertical;white-space:pre}

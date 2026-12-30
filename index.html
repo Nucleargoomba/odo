@@ -14,7 +14,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Saira+Condensed:wght@500;600;700&family=Saira:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="app.css?v=53">
+<link rel="stylesheet" href="app.css?v=54">
 </head>
 <body>
 <div class="wrap">
@@ -133,10 +133,11 @@
       <button class="ghost" id="btnGpxIn">Import GPX</button>
       <button class="ghost" id="btnWx">Fetch past weather</button>
     </div>
-    <input type="file" id="fileIn" accept=".json" style="display:none">
+    <input type="file" id="fileIn" accept=".json,.gz,application/json,application/gzip" style="display:none">
     <input type="file" id="gpxIn" accept=".gpx,.xml" multiple style="display:none">
     <div class="foot">
-      Everything is stored on this device only — nothing leaves your phone, and there is no account.
+      Everything is stored on this device only, and there is no account. Nothing leaves your phone
+      unless you set up email backups in the Garage, which go to your own Google account.
       Clearing your browser data for this page will erase your drives, so export a backup now and then.
     </div>
   </div>
@@ -276,6 +277,12 @@
     </div>
     <div id="carCompare"></div>
 
+    <h2>Places</h2>
+    <div id="placeBox"></div>
+
+    <h2 id="bkHead">Backups</h2>
+    <div id="bkBox"></div>
+
     <h2>Recording</h2>
     <div class="foot" style="margin-top:0">
       A drive starts when the car first moves, not when you press Start. Stand still
@@ -288,11 +295,19 @@
       <button data-s="90" class="on">90 s</button>
       <button data-s="120">2 min</button>
     </div>
+    <div id="quickBox"></div>
     <div class="foot">
       Service intervals count the kilometres you actually log, added to the odometer reading you enter.
       Fuel figures come from the litres per 100 km you set — an estimate, not a measurement.
       <br><span id="build"></span>
     </div>
+  </div>
+</div>
+
+<div class="sheet" id="sheetTrips">
+  <div class="sheet-inner">
+    <div class="sheet-head"><h3 id="tsTitle">Trip log</h3><button class="x" id="tsClose">×</button></div>
+    <div id="tsBody"></div>
   </div>
 </div>
 
@@ -448,6 +463,6 @@
 
 <div class="toast" id="toast"></div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
-<script src="app.js?v=53"></script>
+<script src="app.js?v=54"></script>
 </body>
 </html>

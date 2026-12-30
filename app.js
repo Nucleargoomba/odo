@@ -1,6 +1,6 @@
 /* shown in the Garage, so which code a phone is actually running is checkable
    rather than guessable */
-const BUILD='2026-12-30 · a note on a trip, for the customer · assets v53';
+const BUILD='2026-12-30 · trip log screen, backups by email, places, quick start · assets v54';
 
 /* ============ storage ============ */
 const K_DRV='odo.drives.v1', K_CAR='odo.cars.v1', K_SET='odo.settings.v1';
@@ -225,8 +225,8 @@ function hms(s){s=Math.round(s);const h=Math.floor(s/3600),m=Math.floor(s%3600/6
 function mins(s){return Math.round(s/60)+'′'}
 function median(a){if(!a.length)return 0;const s=a.slice().sort((x,y)=>x-y);const m=s.length>>1;
   return s.length%2?s[m]:(s[m-1]+s[m])/2}
-function toast(msg){const t=$('toast');t.textContent=msg;t.classList.add('on');
-  clearTimeout(t._t);t._t=setTimeout(()=>t.classList.remove('on'),2800)}
+function toast(msg,ms){const t=$('toast');t.textContent=msg;t.classList.add('on');
+  clearTimeout(t._t);t._t=setTimeout(()=>t.classList.remove('on'),ms||2800)}
 function dayKey(ts){const d=new Date(ts);return d.getFullYear()+'-'+d.getMonth()+'-'+d.getDate()}
 function driveName(ts){const h=new Date(ts).getHours();
   return h<6?'Night drive':h<10?'Morning run':h<12?'Late morning':h<14?'Midday drive'
@@ -1490,6 +1490,8 @@ function renderCars(){
   const box=$('cars');
   if(!cars.length){
     box.innerHTML='<div class="empty">No car yet.<br>Add one to track service intervals and fuel.</div>';
+    {const pb=$('placeBox');if(pb){pb.innerHTML=placesHtml();wirePlaces()}}
+    renderBackup();
     return;
   }
   const live=cars.filter(c=>!c.retired);
@@ -1525,8 +1527,8 @@ function renderCars(){
       tripCardHtml(c)+
       '<div class="row" style="margin-top:10px">'+
         (settings.activeCar===c.id?'':'<button class="ghost" data-use="'+c.id+'">Use this car</button>')+
+        (c.log?'<button class="ghost key" data-triplog="'+c.id+'">Trip log</button>':'')+
         (c.log?'<button class="ghost" data-addtrip="'+c.id+'">Add a missed trip</button>':'')+
-        (c.log?'<button class="ghost" data-triplog="'+c.id+'">Trip log CSV</button>':'')+
         '<button class="ghost" data-svc="'+c.id+'">Add interval</button>'+
         '<button class="ghost" data-edit="'+c.id+'">Edit</button>'+
         '<button class="ghost" data-retire="'+c.id+'">Retire</button>'+
@@ -1547,7 +1549,7 @@ function renderCars(){
       carCharHtml(c)+
       '<div class="row" style="margin-top:10px">'+
         '<button class="ghost" data-unretire="'+c.id+'">Bring it back</button>'+
-        (c.log?'<button class="ghost" data-triplog="'+c.id+'">Trip log CSV</button>':'')+
+        (c.log?'<button class="ghost" data-triplog="'+c.id+'">Trip log</button>':'')+
       '</div></div>').join('');
 
   box.querySelectorAll('[data-retire]').forEach(b=>b.onclick=async()=>{
@@ -1580,7 +1582,11 @@ function renderCars(){
     if(confirm('Delete this fill-up?'))delFill(cid,fid);
   });
   box.querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>editCar(b.dataset.edit));
-  box.querySelectorAll('[data-triplog]').forEach(b=>b.onclick=()=>exportTripLog(b.dataset.triplog));
+  box.querySelectorAll('[data-triplog]').forEach(b=>b.onclick=()=>openTripSheet(b.dataset.triplog));
+  {const pb=$('placeBox');if(pb){pb.innerHTML=placesHtml();wirePlaces()}}
+  {const qb=$('quickBox');if(qb){qb.innerHTML=quickHtml();wireQuick()}}
+  renderBackup();
+  if(tsState)renderTripSheet();
   box.querySelectorAll('[data-addtrip]').forEach(b=>b.onclick=()=>handTripForm(b.dataset.addtrip));
   box.querySelectorAll('[data-edtrip]').forEach(b=>b.onclick=()=>{
     const [cid,tid]=b.dataset.edtrip.split('|');handTripForm(cid,tid)});
@@ -1997,6 +2003,7 @@ async function stop(){
   afterPaint(render);
   await asked;
   await askTrip(d);
+  setTimeout(autoBackup,15000);
   const after=levelOf(drives.reduce((a,x)=>a+driveXp(x),0)+streak()*20+challengeXp()+bonusXp());
   const rt=buildRoutes().find(r=>r.runs.some(x=>x.id===d.id));
   floatXp(driveXp(d));
@@ -2253,7 +2260,9 @@ function renderShCar(id){
   box.querySelectorAll('[data-car]').forEach(b=>b.onclick=()=>{
     if(d.carId===b.dataset.car)return;
     box.querySelectorAll('[data-car]').forEach(x=>x.classList.toggle('on',x===b));
+    const was=tripSnap(d);
     d.carId=b.dataset.car;
+    noteChange(d,was);
     afterPaint(()=>{
       saveV2(K_DRV,drives);
       const c=carOf(d);
@@ -2295,14 +2304,48 @@ const PRIVATE_CAP=500;
    you get it, the year you hand it back — it shrinks with the days you had
    it: ten months is 10/12 × 500 = 416 km, as the Belastingdienst works it.
    The log's start stands in for the day the car came. */
+/* The limit only runs while a Verklaring geen privégebruik does. Before it
+   bijtelling was paid and private km are free, so a year wholly before it has
+   no limit at all (na) rather than a limit of 0 that reads as blown. */
+function declFrom(c){return c.decl||null}
+function capSpan(c,y){
+  const a=new Date(y,0,1).getTime(), b=new Date(y+1,0,1).getTime();
+  const day=t=>new Date(new Date(t).setHours(0,0,0,0)).getTime();
+  const since=c.since||c.logFrom;
+  let from=Math.max(a,since?day(since):a);
+  if(declFrom(c))from=Math.max(from,day(declFrom(c)));
+  const to=Math.min(b,c.retired||b);
+  return {a,b,from,to,na:!!declFrom(c)&&day(declFrom(c))>=b};
+}
 function privateCap(c,yr){
   const y=yr||new Date().getFullYear();
-  const a=new Date(y,0,1).getTime(), b=new Date(y+1,0,1).getTime();
-  const since=c.since||c.logFrom;
-  const from=Math.max(a,since?new Date(new Date(since).setHours(0,0,0,0)).getTime():a);
-  const to=Math.min(b,c.retired||b);
-  const part=Math.max(0,Math.min(1,Math.round((to-from)/864e5)/Math.round((b-a)/864e5)));
-  return {km:PRIVATE_CAP*part,part};
+  const s=capSpan(c,y);
+  const part=s.na?0:Math.max(0,Math.min(1,Math.round((s.to-s.from)/864e5)/Math.round((s.b-s.a)/864e5)));
+  return {km:PRIVATE_CAP*part,part,na:s.na,from:s.from,to:s.to};
+}
+/* Private km at the pace so far, carried to the end of the year. Only once
+   there are a couple of weeks to go on: three days in, one trip to the shop
+   would forecast thousands. Trips under a Verklaring only. */
+function privateForecast(c,yr){
+  const y=yr||new Date().getFullYear(), cap=privateCap(c,y);
+  if(cap.na)return null;
+  const s=capSpan(c,y), now=Math.min(Date.now(),s.to);
+  const days=(now-s.from)/864e5, all=(s.to-s.from)/864e5;
+  const used=privateUsed(c,y);
+  if(days<14||all<=0||now>=s.to)return {used,cap:cap.km,proj:null};
+  return {used,cap:cap.km,proj:used/days*all};
+}
+/* the private km that count against the limit: only those from the day the
+   Verklaring took effect */
+function privateUsed(c,y){
+  const s=capSpan(c,y);if(s.na)return 0;
+  let n=0;
+  tripLog(c).forEach(r=>{
+    if(r.d.start<s.from||r.d.start>=s.to)return;
+    const dt=r.kind==='work'?Math.min(Math.max(r.d.detour||0,0),Math.max(r.dist,0)):0;
+    if(r.kind==='private')n+=r.dist;else n+=dt;
+  });
+  return n;
 }
 function kindLabel(k,nl){const x=KINDS.find(y=>y[0]===normKind(k));return x?x[nl?2:1]:''}
 /* the log starts the day it is switched on: drives from before then were
@@ -2431,11 +2474,15 @@ function askTrip(d){
      Belastingdienst asks for, but it is what makes a work trip to somewhere
      new easy to stand behind years later. On the usual run it stays out of
      the way behind a button. */
-  const usual=!!guessKind(d);
-  let kind=normKind(d.kind)||guessKind(d), showNote=!!d.note;
+  const usual=!!guessKind(d), pp=drivePlaces(d);
+  /* a saved customer fills in the note, and a trip to or from a place saved
+     as work or a customer is offered as Work — offered, as Save still has to
+     be pressed */
+  const pre=!d.note&&pp.b&&pp.b.type==='customer'?pp.b.name:'';
+  let kind=normKind(d.kind)||guessKind(d)||placeKind(pp), showNote=!!d.note||!!pre;
   box.querySelector('.ca-t').textContent='Trip log';
   $('caSub').textContent=(c.plate||c.name)+(d.odoA!=null?' · from '+d.odoA.toLocaleString():'')+
-    ' · '+km(d.dist).toFixed(1)+' km by GPS';
+    ' · '+km(d.dist).toFixed(1)+' km by GPS'+(pp.b?' · to '+pp.b.name:'');
   const paint=()=>{$('caList').innerHTML=
     '<div class="fm-grid"><label class="fm-wide">Odometer now'+
     '<input id="caOdo" type="number" inputmode="numeric" step="1" placeholder="'+
@@ -2448,7 +2495,7 @@ function askTrip(d){
     ((showNote||(kind==='work'&&!usual))
       ?'<div class="fm-grid ca-note"><label class="fm-wide">Note'+
         '<input id="caNote" type="text" maxlength="120" placeholder="e.g. the customer you visited"'+
-        (d.note?' value="'+esc(d.note)+'"':'')+'><s>optional</s></label></div>'
+        (d.note||pre?' value="'+esc(d.note||pre)+'"':'')+'><s>optional</s></label></div>'
       :'<button class="mini ca-addnote" id="caAddNote">+ Add a note</button>')+
     '<button class="ghost key" id="caDone">Save</button>'+
     '<button class="ghost" id="caSkip">Skip</button>'};
@@ -2467,14 +2514,17 @@ function askTrip(d){
       $('caDone').onclick=async()=>{
         const v=$('caOdo').value.trim(), n=Math.round(Number(v));
         if(v!==''&&!(n>0))return toast('That reading does not look like a number.');
+        const was=tripSnap(d);
         if(v!=='')d.odoB=n;
         d.kind=kind;
         if($('caNote'))d.note=$('caNote').value.trim().slice(0,120)||null;
+        noteChange(d,was);
         box.classList.remove('on');resetAsk();
         await saveV2(K_DRV,drives);
         const t=tripRow(d);
         if(t&&(t.gap||t.off))toast('Saved · the reading is '+
           Math.round(Math.abs(t.off||t.gap))+' km off what was recorded — open the drive to check.');
+        privateWarn(c,t&&(t.gap||t.off)?3200:0);
         fetchTripAddrs([d]);
         done();
       };
@@ -2499,10 +2549,16 @@ function addrFrom(j){
 async function fetchTripAddrs(list,progress){
   let ok=0,bad=0,i=0;
   for(const d of list){
+    /* a trip typed in by hand has no track to look up: its addresses are
+       whatever was typed */
+    if(d.manual||!d.pts||!d.pts.length)continue;
     for(const end of ['from','to']){
       if(d[end])continue;
       const p=end==='from'?d.pts[0]:d.pts[d.pts.length-1];
       if(!p)continue;
+      /* a saved place gives its own name and address, without asking anyone */
+      const pl=placeAt(p);
+      if(pl){d[end]=savedLabel(pl);ok++;if(progress)progress(ok,bad);continue}
       if(i++)await new Promise(x=>setTimeout(x,1100));
       try{
         const r=await fetchFor('https://nominatim.openstreetmap.org/reverse?format=jsonv2'+
@@ -2543,7 +2599,14 @@ function tripSheetHtml(d){
       (d.route?'<div><span>Route</span><b>'+esc(d.route)+'</b></div>':'')+
       (d.detour?'<div><span>Private detour</span><b>'+d.detour+' km</b></div>':'')+
       (d.note?'<div><span>Note</span><b>'+esc(d.note)+'</b></div>':'')+
+      (d.logged?'<div><span>Entered</span><b>'+whenTxt(d.logged)+'</b></div>':'')+
+      (d.hist&&d.hist.length?'<div><span>Changed</span><b>'+esc(histText(d,false))+'</b></div>':'')+
     '</div>'+chk+
+    (()=>{const pp=drivePlaces(d), p=d.pts||[];
+      if(p.length<2||pp.a&&pp.b)return '';
+      return '<div class="tl-pl"><span>Save as a place</span>'+
+        (pp.a?'':'<button class="mini" data-savepl="0">Start</button>')+
+        (pp.b?'':'<button class="mini" data-savepl="1">End</button>')+'</div>'})()+
     (missedTrip(d,r)?'<div class="row"><button class="ghost key" id="tlMiss">Add the missed trip</button></div>':'')+
     '<div class="row"><button class="ghost" id="tlEdit">Edit trip details</button>'+
     ((!d.from||!d.to)?'<button class="ghost" id="tlLook">Look up addresses</button>':'')+
@@ -2552,9 +2615,16 @@ function tripSheetHtml(d){
 function wireTripSheet(d,id){
   const box=$('shCar');if(!tripCar(d))return;
   box.querySelectorAll('[data-kind]').forEach(b=>b.onclick=()=>{
+    const was=tripSnap(d);
     d.kind=normKind(d.kind)===b.dataset.kind?null:b.dataset.kind;
+    noteChange(d,was);
     box.querySelectorAll('[data-kind]').forEach(x=>x.classList.toggle('on',x.dataset.kind===d.kind));
-    afterPaint(()=>{saveV2(K_DRV,drives);renderShCar(id)});
+    afterPaint(()=>{saveV2(K_DRV,drives);renderShCar(id);privateWarn(carOf(d));afterPaint(render)});
+  });
+  box.querySelectorAll('[data-savepl]').forEach(b=>b.onclick=()=>{
+    const p=b.dataset.savepl==='0'?d.pts[0]:d.pts[d.pts.length-1];
+    const ad=b.dataset.savepl==='0'?d.from:d.to;
+    placeForm(null,{lat:p[0],lon:p[1],addr:ad||''});
   });
   const ed=$('tlEdit');if(ed)ed.onclick=()=>editTrip(d);
   const ms=$('tlMiss');if(ms)ms.onclick=()=>handTripForm(d.carId,null,missedTrip(d,tripRow(d)));
@@ -2591,17 +2661,20 @@ function editTrip(d){
       const a=num(v.a),b=num(v.b);
       if(Number.isNaN(a)||Number.isNaN(b))return 'An odometer reading is a whole number of km.';
       if(a!=null&&b!=null&&b<a)return 'The end reading is lower than the start.';
+      const dt=num(v.detour);
+      if(Number.isNaN(dt))return 'The detour is a number of km.';
+      const was=tripSnap(d);
       d.odoA=a;d.odoB=b;
       d.from=String(v.from||'').trim().slice(0,120)||null;
       d.to=String(v.to||'').trim().slice(0,120)||null;
       d.route=String(v.route||'').trim().slice(0,200)||null;
       d.note=String(v.note||'').trim().slice(0,120)||null;
-      const dt=num(v.detour);
-      if(Number.isNaN(dt))return 'The detour is a number of km.';
       d.detour=dt||null;
+      noteChange(d,was);
       await saveV2(K_DRV,drives);
       renderShCar(d.id);render();
       toast('Trip saved.');
+      privateWarn(carOf(d),2900);
       return null;
     }});
 }
@@ -2609,27 +2682,38 @@ function editTrip(d){
 /* on the car's card in the Garage */
 function tripCardHtml(c){
   if(!c.log)return '';
-  const cap=privateCap(c), y=tripYear(c), left=cap.km-y.private, tl=tripLog(c);
-  const pct=cap.km>0?Math.min(100,y.private/cap.km*100):100;
+  const Y=new Date().getFullYear(), cap=privateCap(c,Y), y=tripYear(c,Y), tl=tripLog(c);
+  const used=privateUsed(c,Y), left=cap.km-used, fc=privateForecast(c,Y);
+  const pct=cap.km>0?Math.min(100,used/cap.km*100):100;
   const capT=cap.part<1?(cap.km<10?cap.km.toFixed(1):Math.round(cap.km)):PRIVATE_CAP;
-  return '<div class="tl-card"><div class="cp-t">Trip log · '+new Date().getFullYear()+'</div>'+
-    '<div class="tl-bar"><i style="width:'+pct.toFixed(1)+'%"'+(left<100?' class="hot"':'')+'></i></div>'+
-    '<div class="c-meta">'+Math.round(y.private)+' of '+capT+' km private'+
+  const D=t=>new Date(t).toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'});
+  const bk=backupAge();
+  return '<div class="tl-card"><div class="cp-t">Trip log · '+Y+'</div>'+
+    (cap.na
+      ?'<div class="c-meta">No 500 km limit this year: bijtelling is paid until your Verklaring '+
+        'starts on '+D(declFrom(c))+'.<br>'+Math.round(y.private)+' km private · '+Math.round(y.work)+' km work'
+      :'<div class="tl-bar"><i style="width:'+pct.toFixed(1)+'%"'+(left<100||fc&&fc.proj>cap.km?' class="hot"':'')+'></i></div>'+
+    '<div class="c-meta">'+Math.round(used)+' of '+capT+' km private'+
       (left>=0?' · '+(left<10?left.toFixed(1):Math.round(left))+' left'
         :' · <b class="tl-over">'+Math.round(-left)+' over</b>')+
-    (cap.part<1?'<br>The 500 shrinks with the part of the year you have the car: '+
-      Math.round(cap.part*365)+' of 365 days this year.':'')+
+    (fc&&fc.proj!=null?'<br>'+(fc.proj>cap.km?'<b class="tl-over">':'')+'At this pace about '+
+      Math.round(fc.proj)+' by the end of the year'+(fc.proj>cap.km?'</b>':'')+'':'')+
+    (cap.part<1?'<br>The 500 shrinks with the part of the year it applies: '+
+      Math.round(cap.part*365)+' of 365 days, from '+D(cap.from)+'.':'')+
     '<br>'+Math.round(y.work)+' km work'+(y.detour>0.5?' · '+Math.round(y.detour)+
-      ' km of private detours, counted as private':'')+
+      ' km of private detours, counted as private':''))+
     (y.none>0.5?'<br><b class="tl-over">'+Math.round(y.none)+' km not marked</b> — '+
       'an unmarked trip would be taken as private':'')+
     (y.checks?'<br><b class="tl-over">'+y.checks+' reading'+(y.checks>1?'s':'')+
-      ' to check</b> — open the drive':'')+
+      ' to check</b> — open the trip log':'')+
     (!c.plate||!c.make?'<br>Add the make and plate under Edit — the log needs them.':'')+
+    (!declFrom(c)?'<br>Set <b>No bijtelling from</b> under Edit to the day your Verklaring starts.':'')+
     (tl.tail>0?'<br><b class="tl-over">'+Math.round(tl.tail)+' km</b> between the last trip and the '+
       'odometer you typed — a trip not recorded? Add it below.'
      :tl.tail<0?'<br><b class="tl-over">The odometer you typed is '+Math.round(-tl.tail)+
       ' km below the last trip</b> — a typo somewhere?':'')+
+    (bk==null||bk>BACKUP_DUE?'<br><b class="tl-over">'+(bk==null?'No backup yet':'Last backup '+
+      Math.floor(bk)+' days ago')+'</b> — the log only lives on this phone. See Backups below.':'')+
     '</div>'+handListHtml(c)+'</div>';
 }
 function handListHtml(c){
@@ -2736,7 +2820,9 @@ function handTripForm(cid,tid,pre){
         route:String(f.route||'').trim().slice(0,200)||null,
         note:String(f.note||'').trim().slice(0,120)||null,
         detour:num(f.detour)>0?Math.round(num(f.detour)*10)/10:null,
-        kind:f.kind||null};
+        kind:f.kind||null,
+        logged:t?t.logged||null:Date.now(),hist:t&&t.hist?t.hist.slice():undefined};
+      if(!rec.hist)delete rec.hist;
       const keep=(c.trips||[]).slice();
       c.trips=keep.filter(x=>x!==t).concat(rec);
       /* with only the end reading the km follow from the trip before */
@@ -2746,12 +2832,14 @@ function handTripForm(cid,tid,pre){
           return 'There is no reading before it to count from. Add the start reading or the km.'}
         rec.km=Math.round(row.dist*10)/10;
       }
+      if(t)noteChange(rec,tripSnap(t));
       await saveV2(K_CAR,cars);
       render();
       const row=tripLog(c).find(r=>r.d.t===rec);
       toast((t?'Trip saved':'Trip added')+' · '+Math.round(rec.km)+' km'+
         (row&&(row.gap)?' · it still does not join up with the trip before — check the readings.':
          rec.kind?'':' · not marked yet, so it counts as private.'));
+      privateWarn(c,2900);
       if(curDrive)renderShCar(curDrive);
       return null;
     }});
@@ -2760,15 +2848,10 @@ function handTripForm(cid,tid,pre){
 /* The export is in Dutch: it is for the Belastingdienst, not for the app.
    Semicolons, because Dutch Excel reads a comma as a decimal point, and a
    byte-order mark so it opens the accents correctly. */
-async function exportTripLog(cid){
-  const c=cars.find(x=>x.id===cid);if(!c)return;
-  const rows=tripLog(c);
-  if(!rows.length)return toast('No trips logged to '+c.name+' yet.');
-  const miss=rows.filter(r=>!r.d.from||!r.d.to).map(r=>r.d);
-  if(miss.length&&navigator.onLine!==false){
-    toast('Looking up '+miss.length+' address'+(miss.length>1?'es':'')+' first…');
-    await fetchTripAddrs(miss,(ok,bad)=>toast('Addresses: '+ok+' found'+(bad?', '+bad+' failed':'')+'…'));
-  }
+function tripLogCsv(c,yr){
+  const all=tripLog(c);
+  const rows=yr?all.filter(r=>new Date(r.d.start).getFullYear()===yr):all;
+  if(!rows.length)return null;
   const q=x=>{const t=x==null?'':String(x);return /[;"\n]/.test(t)?'"'+t.replace(/"/g,'""')+'"':t};
   const dd=t=>{const x=new Date(t);return String(x.getDate()).padStart(2,'0')+'-'+
     String(x.getMonth()+1).padStart(2,'0')+'-'+x.getFullYear()};
@@ -2777,34 +2860,554 @@ async function exportTripLog(cid){
   const nr=x=>x==null?'':String(Math.round(x));
   const dec=x=>x.toFixed(1).replace('.',',');
   const lines=[];
+  const since=c.since||c.logFrom||all[0].d.start;
+  const pFrom=yr?Math.max(since,new Date(yr,0,1).getTime()):since;
+  const pTo=c.retired&&(!yr||new Date(c.retired).getFullYear()===yr)?dd(c.retired)
+    :yr&&yr<new Date().getFullYear()?'31-12-'+yr:'in gebruik';
   lines.push(['Rittenregistratie',c.make||c.name,c.plate||''].map(q).join(';'));
-  lines.push(['Periode',dd(c.since||c.logFrom||rows[0].d.start),
-    c.retired?dd(c.retired):'in gebruik'].map(q).join(';'));
+  lines.push(['Periode',dd(pFrom),pTo].map(q).join(';'));
+  if(declFrom(c))lines.push(['Verklaring geen privégebruik vanaf',dd(declFrom(c))].map(q).join(';'));
   lines.push('');
   lines.push(['Datum','Vertrek','Aankomst','Beginstand','Eindstand','Km','Vertrekadres',
     'Aankomstadres','Soort rit','Afwijkende route','Privé-omrijkilometers','Opmerking','Bron',
-    'GPS km','Controle'].join(';'));
+    'GPS km','Controle','Ingevoerd op','Wijzigingen'].join(';'));
   rows.forEach(r=>{
-    const d=r.d, end=d.manual?d.t.end:d.start+(spanOf(d)||d.dur)*1000;
+    const d=r.d, src=d.manual?d.t:d, end=d.manual?d.t.end:d.start+(spanOf(d)||d.dur)*1000;
     lines.push([dd(d.start),hm(d.start),end?hm(end):'',nr(r.a),nr(r.b),
       r.est?dec(r.dist):nr(r.dist),d.from||'',d.to||'',kindLabel(r.kind,true)||'niet ingedeeld',
       d.route||'',r.kind==='work'&&d.detour?nr(d.detour):'',d.note||'',d.manual?(r.bEst?'handmatig, km opgegeven':'handmatig, kilometerteller')
         :!r.est?'kilometerteller':r.fit?'GPS, passend op tellerstanden':r.aEst&&r.bEst?'GPS'
         :r.aEst?'teller, begin geschat':'teller, eind geschat',d.manual?'':dec(r.gps),
       r.gap?(r.gap>0?nr(r.gap)+' km tussen vorige rit en deze':'stand lager dan vorige rit')
-        :r.off?'teller en GPS wijken '+nr(Math.abs(r.off))+' km af':''].map(q).join(';'));
+        :r.off?'teller en GPS wijken '+nr(Math.abs(r.off))+' km af':'',
+      src.logged?dd(src.logged)+' '+hm(src.logged):'',histText(src,true)].map(q).join(';'));
   });
   lines.push('');
   lines.push(['Jaar','Zakelijk km (incl. woon-werk)','Privé km (incl. omrijden)',
-    'Niet ingedeeld km','Toegestaan privé km'].join(';'));
-  [...new Set(rows.map(r=>new Date(r.d.start).getFullYear()))].forEach(y=>{
-    const t=tripYear(c,y);
-    lines.push([y,nr(t.work),nr(t.private),nr(t.none),
-      dec(privateCap(c,y).km)].join(';'));
+    'Niet ingedeeld km','Privé km onder verklaring','Toegestaan privé km'].join(';'));
+  (yr?[yr]:[...new Set(rows.map(r=>new Date(r.d.start).getFullYear()))]).forEach(y=>{
+    const t=tripYear(c,y), cap=privateCap(c,y);
+    lines.push([y,nr(t.work),nr(t.private),nr(t.none),cap.na?'':nr(privateUsed(c,y)),
+      cap.na?'n.v.t. (bijtelling betaald)':dec(cap.km)].map(q).join(';'));
   });
-  dl('rittenregistratie-'+(c.plate||c.name).replace(/[^\w-]+/g,'')+'-'+
-     new Date().toISOString().slice(0,10)+'.csv','﻿'+lines.join('\r\n'),'text/csv');
+  return {name:'rittenregistratie-'+(c.plate||c.name).replace(/[^\w-]+/g,'')+'-'+
+    (yr?yr+'-':'')+new Date().toISOString().slice(0,10)+'.csv',text:'\ufeff'+lines.join('\r\n')};
+}
+async function exportTripLog(cid,yr){
+  const c=cars.find(x=>x.id===cid);if(!c)return;
+  const rows=tripLog(c).filter(r=>!yr||new Date(r.d.start).getFullYear()===yr);
+  if(!rows.length)return toast('No trips logged to '+c.name+(yr?' in '+yr:'')+' yet.');
+  const miss=rows.filter(r=>!r.d.manual&&(!r.d.from||!r.d.to)).map(r=>r.d);
+  if(miss.length&&navigator.onLine!==false){
+    toast('Looking up '+miss.length+' address'+(miss.length>1?'es':'')+' first…');
+    await fetchTripAddrs(miss,(ok,bad)=>toast('Addresses: '+ok+' found'+(bad?', '+bad+' failed':'')+'…'));
+  }
+  const f=tripLogCsv(c,yr);
+  dl(f.name,f.text,'text/csv');
   toast('Trip log downloaded.');
+}
+
+/* ---------- what was changed, and when ----------
+   A log kept by yourself is not taken on trust the way a certified one is.
+   What makes it believable is that it was written down at the time and not
+   quietly redone later, so each trip keeps the moment its details were first
+   entered and, after that, every change with what it said before. A fix in
+   the first ten minutes is still part of entering it. */
+const HIST_F=['start','odoA','odoB','km','from','to','kind','route','detour','note','carId'];
+const HIST_NL={start:'vertrektijd',odoA:'beginstand',odoB:'eindstand',km:'km',from:'vertrekadres',
+  to:'aankomstadres',kind:'soort',route:'route',detour:'omrijden',note:'opmerking',carId:'auto'};
+const HIST_EN={start:'time',odoA:'start reading',odoB:'end reading',km:'km',from:'from',to:'to',
+  kind:'kind',route:'route',detour:'detour',note:'note',carId:'car'};
+const HIST_GRACE=10*60e3;
+function histNorm(k,v){v=k==='kind'?normKind(v):v;return v==null||v===''?null:v}
+function tripSnap(x){const o={};HIST_F.forEach(k=>o[k]=histNorm(k,x[k]));return o}
+function noteChange(x,was){
+  const now=Date.now(), diff={};let n=0;
+  HIST_F.forEach(k=>{const v=histNorm(k,x[k]);if(v!==was[k]){diff[k]=was[k];n++}});
+  if(!n)return;
+  const had=['kind','odoB','route','note','detour'].some(k=>was[k]!=null);
+  if(!x.logged&&!had){if(Object.keys(diff).some(k=>k!=='carId'))x.logged=now;return}
+  if(x.logged&&now-x.logged<HIST_GRACE)return;
+  x.hist=(x.hist||[]).concat({ts:now,was:diff}).slice(-30);
+}
+function whenTxt(t){return new Date(t).toLocaleString(undefined,{day:'numeric',month:'short',
+  year:'numeric',hour:'2-digit',minute:'2-digit'})}
+function histVal(k,v,nl){
+  if(v==null)return nl?'leeg':'empty';
+  if(k==='start'){const x=new Date(v);return String(x.getDate()).padStart(2,'0')+'-'+
+    String(x.getMonth()+1).padStart(2,'0')+' '+hhmm(v)}
+  if(k==='kind')return kindLabel(v,nl)||String(v);
+  if(k==='carId'){const c=cars.find(x=>x.id===v);return c?(c.plate||c.name):String(v)}
+  return String(v);
+}
+function histText(x,nl){
+  return (x.hist||[]).map(h=>{const t=new Date(h.ts);
+    return (nl?String(t.getDate()).padStart(2,'0')+'-'+String(t.getMonth()+1).padStart(2,'0')+'-'+
+      t.getFullYear()+' '+hhmm(h.ts):whenTxt(h.ts))+': '+
+    Object.keys(h.was).map(k=>(nl?HIST_NL:HIST_EN)[k]+' was '+histVal(k,h.was[k],nl)).join(', ')})
+    .join(nl?' | ':'; ');
+}
+
+/* ---------- warnings on the way to the 500 ----------
+   Once each at 60, 80 and 90 % and at the limit, and once a month while the
+   pace so far points past it. Going over is not a fine but it ends the
+   Verklaring, so it should never be found out from the year-end figure. */
+const WARN_AT=[.6,.8,.9,1];
+function privateWarn(c,delay){
+  if(!c||!c.log)return;
+  const Y=new Date().getFullYear(), cap=privateCap(c,Y);
+  if(cap.na||!(cap.km>0))return;
+  const used=privateUsed(c,Y), key=c.id+':'+Y;
+  const W=settings.privWarn=settings.privWarn||{};
+  const lvl=WARN_AT.filter(x=>used>=cap.km*x).length;
+  let msg=null;
+  if(lvl>(W[key]||0)){
+    W[key]=lvl;
+    msg=lvl===WARN_AT.length
+      ?'Over the private limit: '+Math.round(used)+' of '+Math.round(cap.km)+' km. '+
+        'The Verklaring has to be withdrawn — tell your employer.'
+      :Math.round(used)+' of '+Math.round(cap.km)+' private km used this year · '+
+        Math.round(cap.km-used)+' left.';
+  }else{
+    const fc=privateForecast(c,Y), fk=key+':f'+new Date().getMonth();
+    if(fc&&fc.proj!=null&&fc.proj>cap.km&&!W[fk]){
+      W[fk]=1;
+      msg='At this pace about '+Math.round(fc.proj)+' private km this year — the limit is '+
+        Math.round(cap.km)+'.';
+    }
+  }
+  if(!msg)return;
+  saveV2(K_SET,settings);
+  setTimeout(()=>toast(msg,6500),delay||0);
+}
+
+/* ---------- saved places ----------
+   Home, the office, a customer: named once, with the address written the way
+   the Belastingdienst wants it, so a trip that starts or ends there gets that
+   address instead of whatever the map service makes of a car park. */
+const PLACE_T=[['home','Home'],['work','Work'],['customer','Customer'],['other','Other']];
+function placeAt(p){
+  if(!p)return null;
+  let best=null,bd=PLACE_R;
+  (settings.places||[]).forEach(x=>{const m=hav(p[0],p[1],x.lat,x.lon);if(m<bd){bd=m;best=x}});
+  return best;
+}
+function savedLabel(x){return x.addr?x.name+', '+x.addr:x.name}
+function drivePlaces(d){const p=d.pts||[];
+  return p.length?{a:placeAt(p[0]),b:placeAt(p[p.length-1])}:{a:null,b:null}}
+function placeKind(pp){
+  return [pp.a,pp.b].some(x=>x&&(x.type==='work'||x.type==='customer'))?'work':null}
+function placeForm(pid,pre){
+  const x=pid?(settings.places||[]).find(y=>y.id===pid):null;
+  const p=pre||{};
+  /* an address that is already a place's label is not offered as the address */
+  const addr=x?x.addr||'':(p.addr&&!(settings.places||[]).some(y=>savedLabel(y)===p.addr)?p.addr:'');
+  openForm({
+    id:'place.'+(pid||'new'), title:x?'Edit '+x.name:'Save a place', save:x?'Save place':'Save place',
+    note:x?null:'Trips that start or end within about 300 m of here get this name and address. '+
+      'Work and Customer places are offered as Work after a drive; a customer’s name goes into the note.',
+    fields:[
+      {k:'name',label:'Name',type:'text',value:x?x.name:'',wide:true,placeholder:'e.g. Office, Jansen BV'},
+      {k:'type',label:'What it is',type:'pick',value:x?x.type:'',options:PLACE_T},
+      {k:'addr',label:'Address',type:'text',value:addr,wide:true,
+       hint:'street and number, postcode and town — as the trip log needs it'}
+    ],
+    onSave:async v=>{
+      const name=String(v.name||'').trim().slice(0,40);
+      if(!name)return 'What is this place called?';
+      const rec={id:x?x.id:'p'+Date.now(),name,type:v.type||'other',
+        addr:String(v.addr||'').trim().slice(0,120)||null,
+        lat:x?x.lat:p.lat,lon:x?x.lon:p.lon};
+      if(!(rec.lat!=null&&rec.lon!=null))return 'There is no location for this place.';
+      settings.places=(settings.places||[]).filter(y=>y!==x).concat(rec);
+      await saveV2(K_SET,settings);
+      render();if(curDrive)renderShCar(curDrive);
+      toast(name+' saved · trips from now on use it.');
+      return null;
+    }});
+}
+function placesHtml(){
+  const ps=(settings.places||[]).slice().sort((a,b)=>a.name.localeCompare(b.name));
+  return '<div class="card">'+
+    (ps.length?ps.map(x=>'<div class="tl-hand"><span><b>'+esc(x.name)+'</b> · '+
+      esc((PLACE_T.find(t=>t[0]===x.type)||['','Other'])[1])+
+      (x.addr?'<br><s>'+esc(x.addr)+'</s>':'')+'</span>'+
+      '<button class="mini" data-edpl="'+x.id+'">Edit</button>'+
+      '<button class="mini" data-delpl="'+x.id+'">Remove</button></div>').join('')
+    :'<div class="c-meta">No places yet. Save home, the office and customers you visit often: '+
+      'their trips get the right name and address, and a customer goes into the note.</div>')+
+    '<div class="row" style="margin-top:10px"><button class="ghost" id="plHere">Save where I am now</button></div>'+
+    '<div class="c-meta">Or open a drive and save its start or end.</div></div>';
+}
+function wirePlaces(){
+  const box=$('placeBox');if(!box)return;
+  box.querySelectorAll('[data-edpl]').forEach(b=>b.onclick=()=>placeForm(b.dataset.edpl));
+  box.querySelectorAll('[data-delpl]').forEach(b=>b.onclick=async()=>{
+    const x=(settings.places||[]).find(y=>y.id===b.dataset.delpl);if(!x)return;
+    if(!confirm('Remove '+x.name+'? Trips already logged keep their address.'))return;
+    settings.places=settings.places.filter(y=>y!==x);
+    await saveV2(K_SET,settings);render();toast(x.name+' removed.');
+  });
+  const h=$('plHere');if(h)h.onclick=()=>{
+    if(!navigator.geolocation)return toast('This browser has no GPS access.');
+    h.disabled=true;h.textContent='Finding you…';
+    navigator.geolocation.getCurrentPosition(async pos=>{
+      const lat=pos.coords.latitude, lon=pos.coords.longitude;
+      let addr='';
+      try{const r=await fetchFor('https://nominatim.openstreetmap.org/reverse?format=jsonv2'+
+        '&zoom=18&addressdetails=1&lat='+lat.toFixed(5)+'&lon='+lon.toFixed(5),10000);
+        if(r.ok)addr=addrFrom(await r.json())||''}catch(e){}
+      h.disabled=false;h.textContent='Save where I am now';
+      placeForm(null,{lat,lon,addr});
+    },()=>{h.disabled=false;h.textContent='Save where I am now';toast('No GPS fix — try outside.')},
+    {enableHighAccuracy:true,timeout:20000,maximumAge:30000});
+  };
+}
+
+/* ---------- the trip log, as one screen ----------
+   Every trip of one car and one year, with a check of the things the
+   Belastingdienst looks for on top, so the log can be gone through on the
+   phone without exporting it first. */
+let tsState=null;
+function openTripSheet(cid){
+  tsState={cid,yr:new Date().getFullYear(),f:'all',n:120};
+  $('sheetTrips').classList.add('on');renderTripSheet();
+}
+function closeTripSheet(){$('sheetTrips').classList.remove('on');tsState=null}
+function yearCheck(c,Y,rows){
+  const out=[], n=f=>rows.filter(f).length, cap=privateCap(c,Y), bk=backupAge();
+  const pl=(k,a,b)=>k===1?a:b;
+  out.push(c.make&&c.plate&&(c.since||c.logFrom)
+    ?{ok:1,t:'Make, plate and the date you got the car are filled in'}
+    :{ok:0,t:'Add the make, plate and the date you got the car',act:'edit'});
+  if(!declFrom(c))out.push({ok:0,soft:1,t:'Set the date your Verklaring geen privégebruik starts',act:'edit'});
+  const un=n(r=>!r.kind);
+  out.push(un?{ok:0,t:un+' '+pl(un,'trip is','trips are')+' not marked — unmarked counts as private',act:'f:none'}
+    :{ok:1,t:'Every trip is marked work or private'});
+  const ck=n(r=>r.gap||r.off);
+  out.push(ck?{ok:0,t:ck+' '+pl(ck,'reading does','readings do')+' not join up — a missed trip or a typo',act:'f:check'}
+    :{ok:1,t:'The readings join up, trip to trip'});
+  const ad=n(r=>!r.d.from||!r.d.to);
+  out.push(ad?{ok:0,t:ad+' '+pl(ad,'trip has','trips have')+' no address',act:'f:addr'}
+    :{ok:1,t:'Every trip has both addresses'});
+  const es=n(r=>r.est);
+  out.push(es?{ok:0,soft:1,t:es+' '+pl(es,'trip has','trips have')+' a reading worked out rather than read off the dash',act:'f:est'}
+    :{ok:1,t:'Every reading was read off the dash'});
+  if(Y===new Date().getFullYear()){
+    const tl=tripLog(c).tail;
+    if(tl)out.push({ok:0,t:'The odometer you typed is '+Math.round(Math.abs(tl))+' km '+
+      (tl>0?'ahead of':'behind')+' the last trip',act:'add'});
+  }
+  if(cap.na)out.push({ok:1,t:'No 500 km limit this year — bijtelling paid'});
+  else{const u=privateUsed(c,Y);
+    out.push(u<=cap.km?{ok:1,t:Math.round(u)+' of '+(cap.km<10?cap.km.toFixed(1):Math.round(cap.km))+' km private'}
+      :{ok:0,t:Math.round(u)+' km private — over the '+Math.round(cap.km)+' allowed',act:'f:private'})}
+  out.push(bk!=null&&bk<=BACKUP_DUE?{ok:1,t:'Backed up '+(bk<1?'today':Math.floor(bk)+' days ago')}
+    :{ok:0,t:bk==null?'Never backed up — the log only lives on this phone':'Last backup '+Math.floor(bk)+' days ago',act:'backup'});
+  return out;
+}
+const TS_F={all:['All',()=>true],work:['Work',r=>r.kind==='work'],private:['Private',r=>r.kind==='private'],
+  none:['Not marked',r=>!r.kind],check:['To check',r=>r.gap||r.off],addr:['No address',r=>!r.d.from||!r.d.to],
+  est:['Worked out',r=>r.est]};
+function renderTripSheet(){
+  if(!tsState)return;
+  const c=cars.find(x=>x.id===tsState.cid);if(!c)return closeTripSheet();
+  const all=tripLog(c), Y=tsState.yr, now=new Date().getFullYear();
+  const years=[...new Set(all.map(r=>new Date(r.d.start).getFullYear()).concat(now))].sort((a,b)=>a-b);
+  const rows=all.filter(r=>new Date(r.d.start).getFullYear()===Y);
+  const chk=yearCheck(c,Y,rows), bad=chk.filter(x=>!x.ok&&!x.soft).length;
+  const f=TS_F[tsState.f]||TS_F.all, shown=rows.filter(f[1]).reverse();
+  const t=tripYear(c,Y), cap=privateCap(c,Y), fc=privateForecast(c,Y);
+  const short=x=>x?esc(String(x).split(',')[0]):'?';
+  let month=-1;
+  $('tsTitle').textContent='Trip log · '+(c.plate||c.name);
+  $('tsBody').innerHTML=
+    (years.length>1?'<div class="seg small ts-yr">'+years.map(y=>
+      '<button data-tsy="'+y+'"'+(y===Y?' class="on"':'')+'>'+y+'</button>').join('')+'</div>':'')+
+    '<div class="sheet-stats">'+
+      '<div><div class="k">Work</div><div class="v">'+Math.round(t.work)+'<s>km</s></div></div>'+
+      '<div><div class="k">Private</div><div class="v">'+Math.round(cap.na?t.private:privateUsed(c,Y))+
+        '<s>'+(cap.na?'no limit':'of '+(cap.km<10?cap.km.toFixed(1):Math.round(cap.km)))+'</s></div></div>'+
+      '<div><div class="k">Forecast</div><div class="v">'+(fc&&fc.proj!=null?Math.round(fc.proj):'–')+
+        '<s>'+(fc&&fc.proj!=null?'by 31 Dec':'too early')+'</s></div></div>'+
+      '<div><div class="k">Trips</div><div class="v">'+rows.length+'<s>'+(t.none>0.5?Math.round(t.none)+' km unmarked':'all marked')+'</s></div></div>'+
+    '</div>'+
+    '<div class="ts-chk"><div class="cp-t">'+(bad?'Before the Belastingdienst sees it':'Ready for the Belastingdienst')+'</div>'+
+      chk.map(x=>'<'+(x.act?'button':'div')+' class="ts-ci '+(x.ok?'ok':x.soft?'soft':'bad')+'"'+
+        (x.act?' data-tsact="'+x.act+'"':'')+'><i>'+(x.ok?'✓':'!')+'</i><span>'+esc(x.t)+'</span></'+
+        (x.act?'button':'div')+'>').join('')+'</div>'+
+    '<div class="ts-f">'+Object.keys(TS_F).filter(k=>k==='all'||rows.some(TS_F[k][1])).map(k=>
+      '<button class="mini'+(tsState.f===k?' on':'')+'" data-tsf="'+k+'">'+TS_F[k][0]+'</button>').join('')+'</div>'+
+    '<div class="ts-list">'+(shown.length?shown.slice(0,tsState.n).map(r=>{
+      const d=r.d, m=new Date(d.start).getMonth();
+      const head=m!==month?'<div class="ts-m">'+new Date(d.start).toLocaleDateString(undefined,
+        {month:'long',year:'numeric'})+'</div>':'';
+      month=m;
+      const flag=r.gap||r.off;
+      return head+'<button class="ts-row'+(flag?' flag':'')+'" data-tso="'+esc(d.id)+'">'+
+        '<span class="ts-d">'+new Date(d.start).toLocaleDateString(undefined,{weekday:'short',day:'numeric'})+
+          '<s>'+hhmm(d.start)+'</s></span>'+
+        '<span class="ts-w">'+short(d.from)+' → '+short(d.to)+
+          (d.note?'<s>'+esc(d.note)+'</s>':d.manual?'<s>added by hand</s>':'')+'</span>'+
+        '<span class="ts-k">'+(r.est?r.dist.toFixed(1):Math.round(r.dist))+' km'+
+          '<s class="'+(r.kind||'none')+'">'+(r.kind?kindLabel(r.kind):'not marked')+
+          (flag?' · check':'')+'</s></span></button>';
+    }).join(''):'<div class="c-meta" style="padding:14px 0">Nothing here.</div>')+
+    (shown.length>tsState.n?'<button class="ghost" id="tsMore">Show '+(shown.length-tsState.n)+' more</button>':'')+
+    '</div>'+
+    '<div class="row ts-act">'+
+      '<button class="ghost key" data-tscsv="'+Y+'">CSV for '+Y+'</button>'+
+      (years.length>1?'<button class="ghost" data-tscsv="all">CSV, all years</button>':'')+
+      '<button class="ghost" id="tsAdd">Add a missed trip</button>'+
+    '</div>';
+  const box=$('tsBody');
+  box.querySelectorAll('[data-tsy]').forEach(b=>b.onclick=()=>{tsState.yr=Number(b.dataset.tsy);tsState.f='all';renderTripSheet()});
+  box.querySelectorAll('[data-tsf]').forEach(b=>b.onclick=()=>{tsState.f=b.dataset.tsf;tsState.n=120;renderTripSheet()});
+  box.querySelectorAll('[data-tso]').forEach(b=>b.onclick=()=>{
+    const r=rows.find(x=>String(x.d.id)===b.dataset.tso);if(!r)return;
+    if(r.d.manual)handTripForm(c.id,r.d.id);else openDrive(r.d.id);
+  });
+  box.querySelectorAll('[data-tsact]').forEach(b=>b.onclick=async()=>{
+    const a=b.dataset.tsact;
+    if(a.startsWith('f:')){tsState.f=a.slice(2);renderTripSheet();
+      const l=box.querySelector('.ts-f');if(l)l.scrollIntoView({behavior:'smooth',block:'start'});
+      if(a==='f:addr'&&navigator.onLine!==false){
+        const miss=rows.filter(r=>!r.d.manual&&(!r.d.from||!r.d.to)).map(r=>r.d);
+        if(miss.length){toast('Looking up '+miss.length+' address'+(miss.length>1?'es':'')+'…');
+          const res=await fetchTripAddrs(miss);render();
+          toast(res.ok?res.ok+' found'+(res.bad?', '+res.bad+' failed':''):'Could not reach the address service.')}
+      }}
+    else if(a==='edit')editCar(c.id);
+    else if(a==='add')handTripForm(c.id);
+    else if(a==='backup'){closeTripSheet();goBackups()}
+  });
+  box.querySelectorAll('[data-tscsv]').forEach(b=>b.onclick=()=>
+    exportTripLog(c.id,b.dataset.tscsv==='all'?null:Number(b.dataset.tscsv)));
+  const mo=$('tsMore');if(mo)mo.onclick=()=>{tsState.n+=200;renderTripSheet()};
+  $('tsAdd').onclick=()=>handTripForm(c.id);
+}
+$('tsClose').onclick=closeTripSheet;
+
+/* ---------- backups ----------
+   Everything lives on the phone, and a trip log has to be kept five years
+   after the year it covers: a phone lost, broken or wiped in that time takes
+   the proof with it. So the age of the last backup is shown and nagged about,
+   and a backup can go to your own email by itself.
+
+   A page cannot send email, and Odo has no server. The way round it is a few
+   lines of Google Apps Script in your own Google account: Odo posts the
+   backup to it, it mails the backup to you. Nothing passes anyone else. The
+   script holds a key Odo made, so a stranger with the address cannot use it. */
+const BACKUP_DUE=30;   // days
+function backupAge(){const t=settings.lastBackup;return t?(Date.now()-t)/864e5:null}
+function dataStamp(){try{return Number(localStorage.getItem('odo.dataTs'))||0}catch(e){return 0}}
+async function gzipBytes(text){
+  if(typeof CompressionStream==='undefined')return null;
+  const st=new Blob([text]).stream().pipeThrough(new CompressionStream('gzip'));
+  return new Uint8Array(await new Response(st).arrayBuffer());
+}
+function b64(u8){let s='';for(let i=0;i<u8.length;i+=0x8000)
+  s+=String.fromCharCode.apply(null,u8.subarray(i,i+0x8000));return btoa(s)}
+function mailKey(){
+  settings.mail=settings.mail||{};
+  if(!settings.mail.key){const a=new Uint8Array(16);crypto.getRandomValues(a);
+    settings.mail.key=[...a].map(x=>x.toString(16).padStart(2,'0')).join('')}
+  return settings.mail.key;
+}
+function mailScript(){
+  return "// Odo backup mailer. It emails Odo's backups to the Google account it runs in.\n"+
+"// Deploy > New deployment > Web app. Execute as: Me. Who has access: Anyone.\n"+
+"const KEY = '"+mailKey()+"';\n"+
+"function doPost(e) {\n"+
+"  const p = JSON.parse(e.postData.contents);\n"+
+"  if (p.key !== KEY) return ContentService.createTextOutput('wrong key');\n"+
+"  const files = (p.files || []).map(f =>\n"+
+"    Utilities.newBlob(Utilities.base64Decode(f.data), f.type, f.name));\n"+
+"  MailApp.sendEmail({to: Session.getEffectiveUser().getEmail(), subject: p.subject,\n"+
+"    body: p.body, attachments: files, name: 'Odo'});\n"+
+"  return ContentService.createTextOutput('ok');\n"+
+"}\n";
+}
+async function sendBackupMail(){
+  const m=settings.mail;if(!m||!m.url)throw new Error('Email backups are not set up.');
+  const day=new Date().toISOString().slice(0,10), enc=new TextEncoder();
+  const json=JSON.stringify({v:3,drives,cars,settings});
+  const z=await gzipBytes(json);
+  const files=[z?{name:'odo-backup-'+day+'.json.gz',type:'application/gzip',data:b64(z)}
+    :{name:'odo-backup-'+day+'.json',type:'application/json',data:b64(enc.encode(json))}];
+  const lines=[];
+  cars.filter(c=>c.log).forEach(c=>{
+    const f=tripLogCsv(c,null);
+    if(f)files.push({name:f.name,type:'text/csv',data:b64(enc.encode(f.text))});
+    const Y=new Date().getFullYear(), t=tripYear(c,Y), cap=privateCap(c,Y);
+    lines.push((c.make||c.name)+(c.plate?' ('+c.plate+')':'')+', '+Y+': '+Math.round(t.work)+' km work, '+
+      (cap.na?Math.round(t.private)+' km private (no limit this year)'
+        :Math.round(privateUsed(c,Y))+' of '+Math.round(cap.km)+' km private'));
+  });
+  const body='Odo backup of '+new Date().toLocaleString()+'.\n\n'+drives.length+' drives.\n'+
+    (lines.length?lines.join('\n')+'\n':'')+
+    '\nTo restore: open Odo, go to the Log tab, Your data, Import backup, and pick the '+files[0].name+' file.\n'+
+    'The CSV is the trip log for the Belastingdienst; it opens in Excel.\n';
+  const ac=typeof AbortController!=='undefined'?new AbortController():null;
+  const tm=ac?setTimeout(()=>ac.abort(),120000):0;
+  let txt='';
+  try{
+    const r=await fetch(m.url,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},
+      body:JSON.stringify({key:m.key,subject:'Odo backup '+day,body,files}),signal:ac?ac.signal:undefined});
+    txt=(await r.text()).trim();
+    if(!r.ok)throw new Error('the script answered '+r.status);
+  }catch(e){
+    throw new Error(e.name==='AbortError'?'it took too long — try on wifi'
+      :/fetch|network/i.test(String(e.message))?'could not reach the script — check the address, and that it is deployed for Anyone'
+      :String(e.message||e));
+  }finally{if(tm)clearTimeout(tm)}
+  if(txt==='wrong key')throw new Error('the key in the script is not this phone’s — copy the script again');
+  if(txt!=='ok')throw new Error(txt.startsWith('<')?'the script failed — open it at script.google.com and check Executions':txt.slice(0,80));
+  const now=Date.now();
+  settings.mailLog={ok:now,try:now,err:null};
+  settings.lastBackup=now;settings.lastBackupHow='email';
+  await saveV2(K_SET,settings);
+}
+let mailBusy=false;
+async function autoBackup(){
+  const m=settings.mail;
+  if(!m||!m.url||mailBusy||rec||navigator.onLine===false)return;
+  const L=settings.mailLog||{}, now=Date.now();
+  if(L.ok&&now-L.ok<(m.every||7)*864e5)return;
+  if(L.err&&L.try&&now-L.try<6*3600e3)return;          // failed lately: not on every open
+  if(L.ok&&dataStamp()&&dataStamp()<=L.ok)return;       // nothing new since the last one
+  mailBusy=true;
+  settings.mailLog=Object.assign({},L,{try:now});
+  try{await sendBackupMail();toast('Backup emailed to you.')}
+  catch(e){settings.mailLog=Object.assign({},settings.mailLog,{err:String(e.message||e)});
+    await saveV2(K_SET,settings)}
+  finally{mailBusy=false;renderBackup()}
+}
+/* once a day at most, while there is no recent backup and nothing set up to
+   make one */
+function backupNag(){
+  if(!cars.some(c=>c.log))return;
+  const bk=backupAge(), today=ymd(Date.now());
+  if(bk!=null&&bk<=BACKUP_DUE||settings.bkNag===today)return;
+  settings.bkNag=today;saveV2(K_SET,settings);
+  const L=settings.mailLog||{};
+  setTimeout(()=>toast(settings.mail&&settings.mail.url&&L.err
+    ?'Email backups are failing: '+L.err+'. Garage → Backups.'
+    :(bk==null?'Your trip log has never been backed up':'No backup in '+Math.floor(bk)+' days')+
+      ' — it only lives on this phone. Garage → Backups.',7000),4000);
+}
+let bkOpen=false;
+function renderBackup(){
+  const box=$('bkBox');if(!box)return;
+  const m=settings.mail||{}, L=settings.mailLog||{}, bk=backupAge();
+  const ago=t=>{const d=(Date.now()-t)/864e5;return d<1?'today':Math.floor(d)<2?'yesterday':Math.floor(d)+' days ago'};
+  const every={1:'every day',7:'every week',30:'every month'}[m.every||7];
+  box.innerHTML='<div class="card">'+
+    '<div class="c-meta">'+(bk==null?'<b class="tl-over">Never backed up</b> — everything lives only on this phone.'
+      :(bk>BACKUP_DUE?'<b class="tl-over">':'')+'Last backup '+ago(settings.lastBackup)+
+       (settings.lastBackupHow==='email'?', by email':', downloaded')+(bk>BACKUP_DUE?'</b>':'')+'.')+
+    (m.url?'<br>Emailed to you '+every+' when something has changed'+
+      (L.ok?' · last sent '+ago(L.ok):'')+
+      (L.err?'<br><b class="tl-over">Last try failed: '+esc(L.err)+'</b>':''):'')+'</div>'+
+    '<div class="row" style="margin-top:10px">'+
+      '<button class="ghost" id="bkDl">Download a backup</button>'+
+      (m.url?'<button class="ghost key" id="bkSend">Email one now</button>':'')+
+      '<button class="ghost'+(m.url?'':' key')+'" id="bkSet">'+(m.url?'Email settings':'Set up email backups')+'</button>'+
+    '</div>'+
+    (bkOpen?'<div class="bk-set">'+
+      '<div class="c-meta">Odo cannot send email itself, so a small script in your own Google account does it: '+
+        'Odo hands it the backup, it mails it to you. Nothing passes anyone else. Takes about five minutes, once.</div>'+
+      '<ol class="bk-steps">'+
+        '<li>Open <b>script.google.com</b> signed in with the Google account the backups should go to, and make a <b>New project</b>.</li>'+
+        '<li>Delete what is there and paste this script. It holds a key only this phone has.'+
+          '<textarea id="bkScript" readonly rows="6">'+esc(mailScript())+'</textarea>'+
+          '<button class="mini" id="bkCopy">Copy the script</button></li>'+
+        '<li><b>Deploy → New deployment</b>, type <b>Web app</b>. Execute as <b>Me</b>, who has access <b>Anyone</b>. '+
+          'Deploy and allow access. Google warns the app is not verified — it is your own script: '+
+          '<b>Advanced → Go to project</b>.</li>'+
+        '<li>Copy the <b>Web app URL</b> and paste it here.'+
+          '<input id="bkUrl" type="url" placeholder="https://script.google.com/macros/s/…/exec" value="'+esc(m.url||'')+'"></li>'+
+      '</ol>'+
+      '<div class="seg small" id="bkEvery">'+[[1,'Daily'],[7,'Weekly'],[30,'Monthly']].map(x=>
+        '<button data-e="'+x[0]+'"'+((m.every||7)===x[0]?' class="on"':'')+'>'+x[1]+'</button>').join('')+'</div>'+
+      '<div class="c-meta" style="margin-bottom:10px">Only when something has changed, and only while Odo is open — '+
+        'it cannot run with the app closed. Each email has the full backup and the trip log CSV.</div>'+
+      '<div class="row"><button class="ghost key" id="bkSave">Save and send a test</button>'+
+        (m.url?'<button class="ghost" id="bkOff">Turn off</button>':'')+'</div>'+
+    '</div>':'')+
+  '</div>';
+  $('bkDl').onclick=()=>$('btnExport').onclick();
+  const sd=$('bkSend');if(sd)sd.onclick=async()=>{
+    sd.disabled=true;sd.textContent='Sending…';
+    try{await sendBackupMail();toast('Backup emailed to you.')}
+    catch(e){settings.mailLog=Object.assign({},settings.mailLog,{err:String(e.message||e),try:Date.now()});
+      await saveV2(K_SET,settings);toast('Not sent: '+(e.message||e),6000)}
+    renderBackup();
+  };
+  $('bkSet').onclick=()=>{bkOpen=!bkOpen;if(bkOpen){mailKey();saveV2(K_SET,settings)}renderBackup()};
+  if(!bkOpen)return;
+  box.querySelectorAll('#bkEvery [data-e]').forEach(b=>b.onclick=()=>{
+    settings.mail.every=Number(b.dataset.e);saveV2(K_SET,settings);
+    box.querySelectorAll('#bkEvery [data-e]').forEach(x=>x.classList.toggle('on',x===b))});
+  $('bkCopy').onclick=async()=>{
+    try{await navigator.clipboard.writeText(mailScript());toast('Script copied.')}
+    catch(e){const t=$('bkScript');t.select();toast('Select it and copy it by hand.')}
+  };
+  $('bkSave').onclick=async()=>{
+    const u=$('bkUrl').value.trim();
+    if(!/^https:\/\/script\.google(usercontent)?\.com\/.+/.test(u))
+      return toast('That does not look like a script.google.com Web app URL.',5000);
+    settings.mail.url=u;await saveV2(K_SET,settings);
+    const b=$('bkSave');b.disabled=true;b.textContent='Sending a test…';
+    try{await sendBackupMail();bkOpen=false;toast('It works — check your inbox.',5000)}
+    catch(e){settings.mailLog=Object.assign({},settings.mailLog,{err:String(e.message||e),try:Date.now()});
+      await saveV2(K_SET,settings);toast('Not sent: '+(e.message||e),7000)}
+    renderBackup();
+  };
+  const off=$('bkOff');if(off)off.onclick=async()=>{
+    if(!confirm('Stop emailing backups?'))return;
+    settings.mail.url=null;settings.mailLog={};bkOpen=false;
+    await saveV2(K_SET,settings);renderBackup();toast('Email backups off.');
+  };
+}
+function goBackups(){
+  const g=document.querySelector('.tabs button[data-tab="tabCar"]');if(g)g.click();
+  setTimeout(()=>{const b=$('bkBox');if(b)b.scrollIntoView({behavior:'smooth',block:'start'})},250);
+}
+
+/* ---------- starting a drive from outside the app ----------
+   ./?go=1 starts recording with the active car, ./?go=<car id> with that car.
+   It is what the home-screen shortcut opens, and what an NFC sticker on the
+   dashboard can hold: tap the phone on it and the drive is running, so a
+   trip is not lost to forgetting to press Start. */
+const BOOT_URL=location.href;
+function handleGo(search){
+  const q=new URLSearchParams(search);
+  if(!q.has('go'))return;
+  if(location.search)history.replaceState(null,'',location.pathname);
+  if(rec)return toast('Already recording.');
+  const c=cars.find(x=>x.id===q.get('go')&&!x.retired);
+  (async()=>{
+    if(c&&settings.activeCar!==c.id){settings.activeCar=c.id;await saveV2(K_SET,settings);render()}
+    const t=document.querySelector('.tabs button[data-tab="tabDrive"]');if(t)t.click();
+    start();
+  })();
+}
+function quickHtml(){
+  const live=cars.filter(c=>!c.retired);
+  if(!live.length)return '';
+  return '<div class="foot" style="margin-top:0">Long-press the Odo icon for <b>Start a drive</b>. '+
+    'Or write a car’s link to an NFC sticker (with an app such as NFC Tools) and put it on the dashboard: '+
+    'tap the phone on it and recording starts with that car.</div>'+
+    '<div class="row" style="margin-top:8px">'+live.map(c=>
+      '<button class="ghost" data-golink="'+c.id+'">Copy link · '+esc(c.name)+'</button>').join('')+'</div>';
+}
+function wireQuick(){
+  document.querySelectorAll('[data-golink]').forEach(b=>b.onclick=async()=>{
+    const u=location.origin+location.pathname+'?go='+encodeURIComponent(b.dataset.golink);
+    try{await navigator.clipboard.writeText(u);toast('Link copied: '+u,5000)}
+    catch(e){prompt('The link:',u)}
+  });
 }
 
 /* ============ regions ============
@@ -3412,9 +4015,11 @@ function dl(name,text,type){
 }
 $('btnExport').onclick=()=>{
   if(!drives.length)return toast('Nothing to export yet.');
+  settings.lastBackup=Date.now();settings.lastBackupHow='file';
   dl('odo-backup-'+new Date().toISOString().slice(0,10)+'.json',
      JSON.stringify({v:3,drives,cars,settings}),'application/json');
-  toast('Backup downloaded.');
+  saveV2(K_SET,settings);render();
+  toast('Backup downloaded — keep it somewhere other than this phone.',4500);
 };
 $('btnGpx').onclick=()=>{
   if(!drives.length)return toast('Nothing to export yet.');
@@ -3429,9 +4034,17 @@ $('btnGpx').onclick=()=>{
   toast('GPX downloaded.');
 };
 $('btnImport').onclick=()=>$('fileIn').click();
-$('fileIn').onchange=e=>{
+$('fileIn').onchange=async e=>{
   const f=e.target.files[0];if(!f)return;
-  const r=new FileReader();
+  /* an emailed backup is gzipped */
+  let text=null;
+  if(/\.gz$/i.test(f.name)){
+    try{text=await new Response(f.stream().pipeThrough(new DecompressionStream('gzip'))).text()}
+    catch(err){e.target.value='';return toast('Could not unpack that file.')}
+  }
+  const r={result:null,onload:null,readAsText(x){
+    if(text!=null){this.result=text;this.onload()}
+    else{const fr=new FileReader();fr.onload=()=>{this.result=fr.result;this.onload()};fr.readAsText(x)}}};
   r.onload=async()=>{
     try{
       const raw=JSON.parse(r.result);
@@ -3494,6 +4107,9 @@ async function loadV2(key,fallback){
   return load(key,fallback);                 // falls back to the old keys, so nothing is lost
 }
 async function saveV2(key,val){
+  /* when the drives or cars last changed, so an emailed backup is only sent
+     when there is something new in it */
+  if(key===K_DRV||key===K_CAR)try{localStorage.setItem('odo.dataTs',String(Date.now()))}catch(e){}
   if(idbOk){try{await IDB.set(key,val);return}catch(e){}}
   return save(key,val);
 }
@@ -4321,12 +4937,20 @@ document.querySelectorAll('#modeSel button').forEach(b=>{
     const had=!!navigator.serviceWorker.controller;
     let reloading=false;
     navigator.serviceWorker.addEventListener('controllerchange',()=>{
-      if(!had||reloading)return;
+      /* never in the middle of a drive: the reload would end it */
+      if(!had||reloading||rec)return;
       reloading=true;location.reload();
     });
     navigator.serviceWorker.register('sw.js').catch(()=>{});
   }
+  handleGo(location.search);
+  if('launchQueue' in window)try{window.launchQueue.setConsumer(p=>{
+    if(p&&p.targetURL&&p.targetURL!==BOOT_URL)handleGo(new URL(p.targetURL).search)})}catch(e){}
+  backupNag();
+  setTimeout(autoBackup,20000);
 })();
+document.addEventListener('visibilitychange',()=>{
+  if(document.visibilityState==='visible')setTimeout(autoBackup,5000)});
 
 /* ================================================================
    Stats tab: a small SVG chart layer, styled like the rest of the dial
@@ -6565,7 +7189,10 @@ function editCar(id){
        value:!!(c&&c.log),wide:true},
       {k:'since',label:'Had the car since',type:'date',
        value:c&&(c.since||c.logFrom)?ymd(c.since||c.logFrom):'',
-       hint:'for the trip log: the day it was made available to you'}
+       hint:'for the trip log: the day it was made available to you'},
+      {k:'decl',label:'No bijtelling from',type:'date',
+       value:c&&c.decl?ymd(c.decl):'',
+       hint:'the day your Verklaring geen privégebruik starts — the 500 km counts from then'}
     ],
     onSave:async v=>{
       const name=String(v.name||'').trim();
@@ -6587,6 +7214,8 @@ function editCar(id){
         log:!!v.log,
         since:v.since&&new Date(v.since+'T00:00').getTime()>0?new Date(v.since+'T00:00').getTime()
           :(c&&c.since)||null,
+        decl:v.decl&&new Date(v.decl+'T00:00').getTime()>0?new Date(v.decl+'T00:00').getTime()
+          :v.decl===''?null:(c&&c.decl)||null,
         logFrom:v.log?((c&&c.logFrom)||Date.now()):((c&&c.logFrom)||null),
         services:c?c.services||[]:[],
         /* Object.assign below writes every key of rec over the car, so a flag
