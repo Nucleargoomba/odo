@@ -1,6 +1,6 @@
 /* shown in the Garage, so which code a phone is actually running is checkable
    rather than guessable */
-const BUILD='2026-12-30 · a year before the Verklaring is not flagged · assets v57';
+const BUILD='2026-12-30 · GPS loss on a fully read trip is not a flag · assets v58';
 
 /* ============ storage ============ */
 const K_DRV='odo.drives.v1', K_CAR='odo.cars.v1', K_SET='odo.settings.v1';
@@ -2418,7 +2418,19 @@ function tripLog(c){
     if(d.odoB!=null){
       const o=settle(d.odoB);
       r.b=d.odoB;r.bEst=false;
-      if(o)r.off=o;
+      if(o){
+        /* Both ends read off the dash on this trip itself: its km are
+           certain, and a GPS that came up short only lost part of the track
+           (a late first fix, the screen off, a tunnel). That is not a trip
+           missing, so it is not flagged. Only a dash figure the GPS cannot
+           explain at all, shorter than the track or far beyond it, is a
+           typo to check. With the start carried over from the trip before,
+           a shortfall could be someone else's drive in between, and stays
+           flagged. */
+        const dk=d.odoA!=null?d.odoB-d.odoA:null;
+        if(dk!=null&&dk>=r.gps-Math.max(3,r.gps*.08)&&dk<=r.gps*2+10)r.lost=o;
+        else r.off=o;
+      }
     }
   });
   /* an odometer typed under Edit after the last trip */
@@ -2586,6 +2598,9 @@ function tripSheetHtml(d){
               :'backwards from the last trip’s end — a typo in one of the two?')+'</div>'
     :r.off?'<div class="tl-warn">The dash says '+Math.round(r.dist)+' km, the GPS '+
       r.gps.toFixed(1)+'. A trip not recorded, or a typo?</div>':'';
+  const lost=!chk0&&r.lost>0?'<div class="c-meta tl-calm">The GPS missed about '+Math.round(r.lost)+
+    ' km of this trip — a late first fix or the screen going off. The dash readings are what count, '+
+    'so nothing to fix.</div>':'';
   /* before the Verklaring it is said, not flagged */
   const chk=na&&chk0?chk0.replace('class="tl-warn"','class="c-meta tl-calm"')
     .replace('</div>',' Fine — this is before your Verklaring started.</div>'):chk0;
@@ -2605,7 +2620,7 @@ function tripSheetHtml(d){
       (d.note?'<div><span>Note</span><b>'+esc(d.note)+'</b></div>':'')+
       (d.logged?'<div><span>Entered</span><b>'+whenTxt(d.logged)+'</b></div>':'')+
       (d.hist&&d.hist.length?'<div><span>Changed</span><b>'+esc(histText(d,false))+'</b></div>':'')+
-    '</div>'+chk+
+    '</div>'+chk+lost+
     (()=>{const pp=drivePlaces(d), p=d.pts||[];
       if(p.length<2||pp.a&&pp.b)return '';
       return '<div class="tl-pl"><span>Save as a place</span>'+
@@ -2883,14 +2898,14 @@ function tripLogCsv(c,yr){
   lines.push('');
   lines.push(['Datum','Vertrek','Aankomst','Beginstand','Eindstand','Km','Vertrekadres',
     'Aankomstadres','Soort rit','Afwijkende route','Privé-omrijkilometers','Opmerking','Bron',
-    'GPS km','Controle','Ingevoerd op','Wijzigingen'].join(';'));
+    'Controle','Ingevoerd op','Wijzigingen'].join(';'));
   rows.forEach(r=>{
     const d=r.d, src=d.manual?d.t:d, end=d.manual?d.t.end:d.start+(spanOf(d)||d.dur)*1000;
     lines.push([dd(d.start),hm(d.start),end?hm(end):'',nr(r.a),nr(r.b),
       r.est?dec(r.dist):nr(r.dist),d.from||'',d.to||'',kindLabel(r.kind,true)||'niet ingedeeld',
       d.route||'',r.kind==='work'&&d.detour?nr(d.detour):'',d.note||'',d.manual?(r.bEst?'handmatig, km opgegeven':'handmatig, kilometerteller')
         :!r.est?'kilometerteller':r.fit?'GPS, passend op tellerstanden':r.aEst&&r.bEst?'GPS'
-        :r.aEst?'teller, begin geschat':'teller, eind geschat',d.manual?'':dec(r.gps),
+        :r.aEst?'teller, begin geschat':'teller, eind geschat',
       r.gap?(r.gap>0?nr(r.gap)+' km tussen vorige rit en deze':'stand lager dan vorige rit')
         :r.off?'teller en GPS wijken '+nr(Math.abs(r.off))+' km af':'',
       src.logged?dd(src.logged)+' '+hm(src.logged):'',histText(src,true)].map(q).join(';'));

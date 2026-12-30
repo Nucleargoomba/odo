@@ -601,6 +601,15 @@ off the dash, the allowance and the last backup. Each item that is not in
 order filters the list to the trips concerned; a trip opens its drive (or its
 form, for one added by hand). The CSV can be had for one year or for all.
 
+A trip with both its start and its end read off the dash is not flagged
+because the GPS came up short: its km are certain, and a short track only
+means the phone lost part of it (a late first fix, the screen going off). The
+sheet says so, quietly. It is still flagged when the dash figure is shorter
+than the track, or more than double it plus 10 km, as a likely typo, and when
+the start was carried over from the trip before, because then the shortfall
+could be someone else's drive in between. The export leaves the GPS distance
+out: it is not asked for, and next to every trip it only reads a little low.
+
 Each trip keeps when its details were first entered and, after the first ten
 minutes, every change with what it said before. A self-kept log is believed
 because it was written at the time and not redone later, and this shows it.
