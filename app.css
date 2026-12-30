@@ -818,7 +818,17 @@ button:disabled{opacity:.5;cursor:default}
 .lb .gg-dial{letter-spacing:0}
 
 /* ---------- a form you can walk away from ---------- */
-.fm-inner{max-height:86vh}
+/* The fields scroll and Save stays in view. The box used to be capped at
+   86vh with its overflow hidden, so on a phone a long form (a missed trip)
+   cut off its own Save button with no way to scroll to it. */
+.fm-inner{display:flex;flex-direction:column;
+  max-height:calc(100vh - 32px - env(safe-area-inset-top) - env(safe-area-inset-bottom))}
+@supports (height:100dvh){.fm-inner{
+  max-height:calc(100dvh - 32px - env(safe-area-inset-top) - env(safe-area-inset-bottom))}}
+.fm-inner .sheet-head,.fm-inner .sheet-foot{flex:none}
+.fm-inner #fmBody{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;
+  padding:14px 16px 16px}
+.fm-inner .sheet-foot{border-top:1px solid var(--line)}
 .fm-note{margin-bottom:12px}
 .fm-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .fm-wide{grid-column:1/-1}
