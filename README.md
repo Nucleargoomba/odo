@@ -567,6 +567,13 @@ one, with the reason. The car's form has the date it was made available to
 you, which is the start of the period in the export and of the part-year
 allowance.
 
+A trip can carry a short note: the customer, the site, what it was for. It
+is not something the Belastingdienst asks for, but it is what makes a work
+trip to somewhere new easy to stand behind years later. After a work trip to
+a place not seen before, the popup shows the field; on the usual run it waits
+behind "+ Add a note". The note is in the drive's sheet, its form, and an
+Opmerking column in the export.
+
 The 500 is for a whole year: for a car you have part of a year, the year it
 comes or goes, it shrinks with the days you had it, so a car that arrives on
 29 December allows about 4 private km that year. The Garage shows private

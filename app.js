@@ -1,6 +1,6 @@
 /* shown in the Garage, so which code a phone is actually running is checkable
    rather than guessable */
-const BUILD='2026-12-30 · work and private, detour km, the date the car came · assets v52';
+const BUILD='2026-12-30 · a note on a trip, for the customer · assets v53';
 
 /* ============ storage ============ */
 const K_DRV='odo.drives.v1', K_CAR='odo.cars.v1', K_SET='odo.settings.v1';
@@ -2320,7 +2320,7 @@ function handTrips(c){
   return (c.trips||[]).map(t=>({manual:true,t,id:t.id,carId:c.id,start:t.start,
     dur:t.end>t.start?(t.end-t.start)/1000:0,dist:(t.km||0)*1000,
     odoA:t.odoA,odoB:t.odoB,from:t.from,to:t.to,kind:normKind(t.kind),route:t.route,
-    detour:t.detour||null}));
+    detour:t.detour||null,note:t.note||null}));
 }
 function tripLog(c){
   const ds=drives.filter(d=>d.carId===c.id&&inLog(c,d)).concat(handTrips(c).filter(d=>inLog(c,d)))
@@ -2427,7 +2427,12 @@ function askTrip(d){
   const c=tripCar(d), box=$('carAsk');
   if(!c||!box)return Promise.resolve();
   const r=tripRow(d);
-  let kind=normKind(d.kind)||guessKind(d);
+  /* A note — the customer, the site, what it was for — is not something the
+     Belastingdienst asks for, but it is what makes a work trip to somewhere
+     new easy to stand behind years later. On the usual run it stays out of
+     the way behind a button. */
+  const usual=!!guessKind(d);
+  let kind=normKind(d.kind)||guessKind(d), showNote=!!d.note;
   box.querySelector('.ca-t').textContent='Trip log';
   $('caSub').textContent=(c.plate||c.name)+(d.odoA!=null?' · from '+d.odoA.toLocaleString():'')+
     ' · '+km(d.dist).toFixed(1)+' km by GPS';
@@ -2440,23 +2445,31 @@ function askTrip(d){
     '<div class="cp-row ca-kind">'+KINDS.map(k=>
       '<button class="cp'+(kind===k[0]?' on':'')+'" data-kind="'+k[0]+'">'+k[1]+'</button>').join('')+
     '</div>'+
+    ((showNote||(kind==='work'&&!usual))
+      ?'<div class="fm-grid ca-note"><label class="fm-wide">Note'+
+        '<input id="caNote" type="text" maxlength="120" placeholder="e.g. the customer you visited"'+
+        (d.note?' value="'+esc(d.note)+'"':'')+'><s>optional</s></label></div>'
+      :'<button class="mini ca-addnote" id="caAddNote">+ Add a note</button>')+
     '<button class="ghost key" id="caDone">Save</button>'+
     '<button class="ghost" id="caSkip">Skip</button>'};
   paint();
   box.classList.add('on');
   return new Promise(done=>{
     const wire=()=>{
-      $('caList').querySelectorAll('[data-kind]').forEach(b=>b.onclick=()=>{
-        const typed=$('caOdo').value;
-        kind=kind===b.dataset.kind?null:b.dataset.kind;
-        paint();wire();$('caOdo').value=typed;
-      });
+      const keep=f=>{const typed=$('caOdo').value, nt=$('caNote')?$('caNote').value:null;
+        if(nt!=null)showNote=true;      // once it is open it stays open
+        f();paint();wire();$('caOdo').value=typed;if(nt!=null&&$('caNote'))$('caNote').value=nt};
+      $('caList').querySelectorAll('[data-kind]').forEach(b=>b.onclick=()=>
+        keep(()=>{kind=kind===b.dataset.kind?null:b.dataset.kind}));
+      const an=$('caAddNote');if(an)an.onclick=()=>{keep(()=>{showNote=true});
+        const i=$('caNote');if(i)try{i.focus()}catch(e){}};
       $('caSkip').onclick=()=>{box.classList.remove('on');resetAsk();done()};
       $('caDone').onclick=async()=>{
         const v=$('caOdo').value.trim(), n=Math.round(Number(v));
         if(v!==''&&!(n>0))return toast('That reading does not look like a number.');
         if(v!=='')d.odoB=n;
         d.kind=kind;
+        if($('caNote'))d.note=$('caNote').value.trim().slice(0,120)||null;
         box.classList.remove('on');resetAsk();
         await saveV2(K_DRV,drives);
         const t=tripRow(d);
@@ -2529,6 +2542,7 @@ function tripSheetHtml(d){
       '<div><span>To</span><b>'+(d.to?esc(d.to):'–')+'</b></div>'+
       (d.route?'<div><span>Route</span><b>'+esc(d.route)+'</b></div>':'')+
       (d.detour?'<div><span>Private detour</span><b>'+d.detour+' km</b></div>':'')+
+      (d.note?'<div><span>Note</span><b>'+esc(d.note)+'</b></div>':'')+
     '</div>'+chk+
     (missedTrip(d,r)?'<div class="row"><button class="ghost key" id="tlMiss">Add the missed trip</button></div>':'')+
     '<div class="row"><button class="ghost" id="tlEdit">Edit trip details</button>'+
@@ -2564,6 +2578,8 @@ function editTrip(d){
        placeholder:r.b!=null?String(Math.round(r.b)):''},
       {k:'from',label:'From',type:'text',value:d.from||'',wide:true},
       {k:'to',label:'To',type:'text',value:d.to||'',wide:true},
+      {k:'note',label:'Note',type:'text',value:d.note||'',wide:true,
+       hint:'optional — the customer, the site, what it was for'},
       {k:'route',label:'Route, if not the usual one',type:'text',value:d.route||'',wide:true,
        hint:'say why, e.g. roadworks'},
       {k:'detour',label:'Private detour, km',type:'number',value:d.detour||'',
@@ -2579,6 +2595,7 @@ function editTrip(d){
       d.from=String(v.from||'').trim().slice(0,120)||null;
       d.to=String(v.to||'').trim().slice(0,120)||null;
       d.route=String(v.route||'').trim().slice(0,200)||null;
+      d.note=String(v.note||'').trim().slice(0,120)||null;
       const dt=num(v.detour);
       if(Number.isNaN(dt))return 'The detour is a number of km.';
       d.detour=dt||null;
@@ -2622,7 +2639,8 @@ function handListHtml(c){
   return '<div class="cp-t tl-h">Added by hand</div>'+hs.slice(0,6).map(t=>
     '<div class="tl-hand"><span>'+new Date(t.start).toLocaleDateString(undefined,
       {day:'numeric',month:'short'})+' · '+short(t.from)+' → '+short(t.to)+' · '+
-      Math.round(t.km||0)+' km'+(t.kind?' · '+kindLabel(t.kind):'')+'</span>'+
+      Math.round(t.km||0)+' km'+(t.kind?' · '+kindLabel(t.kind):'')+
+      (t.note?' · '+esc(t.note):'')+'</span>'+
     '<button class="mini" data-edtrip="'+c.id+'|'+t.id+'">Edit</button>'+
     '<button class="mini" data-deltrip="'+c.id+'|'+t.id+'">Remove</button></div>').join('')+
     (hs.length>6?'<div class="c-meta">and '+(hs.length-6)+' more — all of them are in the CSV</div>':'');
@@ -2681,6 +2699,8 @@ function handTripForm(cid,tid,pre){
       {k:'to',label:'To',type:'text',value:v('to'),wide:true},
       {k:'kind',label:'Kind of trip',type:'pick',value:t?normKind(t.kind)||'':'',
        options:KINDS.map(k=>[k[0],k[1]])},
+      {k:'note',label:'Note',type:'text',value:v('note'),wide:true,
+       hint:'optional — the customer, the site, what it was for'},
       {k:'route',label:'Route, if not the usual one',type:'text',value:v('route'),wide:true,
        hint:'say why, e.g. roadworks'},
       {k:'detour',label:'Private detour, km',type:'number',value:v('detour'),
@@ -2714,6 +2734,7 @@ function handTripForm(cid,tid,pre){
         from:String(f.from||'').trim().slice(0,120)||null,
         to:String(f.to||'').trim().slice(0,120)||null,
         route:String(f.route||'').trim().slice(0,200)||null,
+        note:String(f.note||'').trim().slice(0,120)||null,
         detour:num(f.detour)>0?Math.round(num(f.detour)*10)/10:null,
         kind:f.kind||null};
       const keep=(c.trips||[]).slice();
@@ -2761,13 +2782,13 @@ async function exportTripLog(cid){
     c.retired?dd(c.retired):'in gebruik'].map(q).join(';'));
   lines.push('');
   lines.push(['Datum','Vertrek','Aankomst','Beginstand','Eindstand','Km','Vertrekadres',
-    'Aankomstadres','Soort rit','Afwijkende route','Privé-omrijkilometers','Bron','GPS km',
-    'Controle'].join(';'));
+    'Aankomstadres','Soort rit','Afwijkende route','Privé-omrijkilometers','Opmerking','Bron',
+    'GPS km','Controle'].join(';'));
   rows.forEach(r=>{
     const d=r.d, end=d.manual?d.t.end:d.start+(spanOf(d)||d.dur)*1000;
     lines.push([dd(d.start),hm(d.start),end?hm(end):'',nr(r.a),nr(r.b),
       r.est?dec(r.dist):nr(r.dist),d.from||'',d.to||'',kindLabel(r.kind,true)||'niet ingedeeld',
-      d.route||'',r.kind==='work'&&d.detour?nr(d.detour):'',d.manual?(r.bEst?'handmatig, km opgegeven':'handmatig, kilometerteller')
+      d.route||'',r.kind==='work'&&d.detour?nr(d.detour):'',d.note||'',d.manual?(r.bEst?'handmatig, km opgegeven':'handmatig, kilometerteller')
         :!r.est?'kilometerteller':r.fit?'GPS, passend op tellerstanden':r.aEst&&r.bEst?'GPS'
         :r.aEst?'teller, begin geschat':'teller, eind geschat',d.manual?'':dec(r.gps),
       r.gap?(r.gap>0?nr(r.gap)+' km tussen vorige rit en deze':'stand lager dan vorige rit')

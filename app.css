@@ -862,3 +862,5 @@ button:disabled{opacity:.5;cursor:default}
 .fm-pick>span{font-family:'IBM Plex Mono',monospace;font-size:9.5px;letter-spacing:.14em;
   text-transform:uppercase;color:var(--slate)}
 .fm-grid input[type=date],.fm-grid input[type=time]{min-width:0;width:100%;color-scheme:dark}
+.ca-note{margin:-4px 0 14px}
+.ca-addnote{display:block;margin:-6px 0 14px}
